@@ -250,7 +250,7 @@ async function runSchemaSetup(db: SQLite.SQLiteDatabase): Promise<void> {
           title TEXT NOT NULL,
           company_name TEXT NOT NULL,
           employment_type TEXT NOT NULL CHECK(employment_type IN ('full_time', 'part_time', 'freelance', 'contract', 'other')),
-          pay_schedule TEXT NOT NULL CHECK(pay_schedule IN ('monthly', 'semi_monthly', 'biweekly', 'weekly', 'one_time')),
+          pay_schedule TEXT NOT NULL CHECK(pay_schedule IN ('monthly', 'semi_monthly', 'biweekly', 'weekly', 'one_time', 'multi_payment')),
           pay_day_1 INTEGER NOT NULL,
           pay_day_2 INTEGER DEFAULT NULL,
           payout_date TEXT DEFAULT NULL,
@@ -271,10 +271,18 @@ async function runSchemaSetup(db: SQLite.SQLiteDatabase): Promise<void> {
         }
     }
 
-    // 9b. Check if jobs table needs migration for one_time and payout_date
+    // 9b. Check if jobs table needs migration for one_time, multi_payment, and payout_date
     try {
         const tableInfo = await db.getFirstAsync<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type='table' AND name='jobs';");
-        if (tableInfo && (!tableInfo.sql.includes('one_time') || !tableInfo.sql.includes('payout_date'))) {
+        if (
+            tableInfo &&
+            (!tableInfo.sql.includes('one_time') || !tableInfo.sql.includes('multi_payment') || !tableInfo.sql.includes('payout_date'))
+        ) {
+            const jobCols = await db.getAllAsync<{ name: string }>("PRAGMA table_info('jobs');");
+            const jobColNames = new Set(jobCols.map((c) => c.name));
+            const selectPayoutDate = jobColNames.has('payout_date') ? 'payout_date' : 'NULL';
+            const selectIsVariable = jobColNames.has('is_variable_salary') ? 'is_variable_salary' : '0';
+
             await db.execAsync(`
                 PRAGMA foreign_keys = OFF;
                 CREATE TABLE IF NOT EXISTS jobs_migration (
@@ -282,13 +290,14 @@ async function runSchemaSetup(db: SQLite.SQLiteDatabase): Promise<void> {
                   title TEXT NOT NULL,
                   company_name TEXT NOT NULL,
                   employment_type TEXT NOT NULL CHECK(employment_type IN ('full_time', 'part_time', 'freelance', 'contract', 'other')),
-                  pay_schedule TEXT NOT NULL CHECK(pay_schedule IN ('monthly', 'semi_monthly', 'biweekly', 'weekly', 'one_time')),
+                  pay_schedule TEXT NOT NULL CHECK(pay_schedule IN ('monthly', 'semi_monthly', 'biweekly', 'weekly', 'one_time', 'multi_payment')),
                   pay_day_1 INTEGER NOT NULL,
                   pay_day_2 INTEGER DEFAULT NULL,
                   payout_date TEXT DEFAULT NULL,
                   gross_salary REAL NOT NULL,
                   salary_period TEXT NOT NULL DEFAULT 'per_paycheck' CHECK(salary_period IN ('monthly', 'per_paycheck')),
                   target_pocket_id TEXT NOT NULL,
+                  is_variable_salary INTEGER NOT NULL DEFAULT 0,
                   status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'archived')),
                   color TEXT DEFAULT '#4F46E5',
                   notes TEXT DEFAULT '',
@@ -296,8 +305,8 @@ async function runSchemaSetup(db: SQLite.SQLiteDatabase): Promise<void> {
                   updated_at TEXT NOT NULL,
                   FOREIGN KEY (target_pocket_id) REFERENCES account_pockets(id) ON DELETE RESTRICT
                 );
-                INSERT INTO jobs_migration (id, title, company_name, employment_type, pay_schedule, pay_day_1, pay_day_2, gross_salary, salary_period, target_pocket_id, status, color, notes, created_at, updated_at)
-                  SELECT id, title, company_name, employment_type, pay_schedule, pay_day_1, pay_day_2, gross_salary, salary_period, target_pocket_id, status, color, notes, created_at, updated_at FROM jobs;
+                INSERT INTO jobs_migration (id, title, company_name, employment_type, pay_schedule, pay_day_1, pay_day_2, payout_date, gross_salary, salary_period, target_pocket_id, is_variable_salary, status, color, notes, created_at, updated_at)
+                  SELECT id, title, company_name, employment_type, pay_schedule, pay_day_1, pay_day_2, ${selectPayoutDate}, gross_salary, salary_period, target_pocket_id, ${selectIsVariable}, status, color, notes, created_at, updated_at FROM jobs;
                 DROP TABLE jobs;
                 ALTER TABLE jobs_migration RENAME TO jobs;
                 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
@@ -387,8 +396,7 @@ async function runSchemaSetup(db: SQLite.SQLiteDatabase): Promise<void> {
           updated_at TEXT NOT NULL,
           FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE,
           FOREIGN KEY (pocket_id) REFERENCES account_pockets(id) ON DELETE RESTRICT,
-          FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE SET NULL,
-          UNIQUE(job_id, pay_date)
+          FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE SET NULL
         );
         CREATE INDEX IF NOT EXISTS idx_pay_slips_job ON pay_slips(job_id);
         CREATE INDEX IF NOT EXISTS idx_pay_slips_pay_date ON pay_slips(pay_date DESC);
@@ -424,6 +432,61 @@ async function runSchemaSetup(db: SQLite.SQLiteDatabase): Promise<void> {
         }
     } catch (err) {
         console.warn('[SQLite] Error migrating pay_slips columns:', err);
+    }
+
+    // 11c. Lift UNIQUE(job_id, pay_date) from pay_slips so multi_payment jobs can log multiple payments per day
+    try {
+        const paySlipInfo = await db.getFirstAsync<{ sql: string }>("SELECT sql FROM sqlite_master WHERE type='table' AND name='pay_slips';");
+        if (paySlipInfo && paySlipInfo.sql.includes('UNIQUE(job_id, pay_date)')) {
+            await db.execAsync(`
+                PRAGMA foreign_keys = OFF;
+                CREATE TABLE IF NOT EXISTS pay_slips_migration (
+                  id TEXT PRIMARY KEY,
+                  job_id TEXT NOT NULL,
+                  pocket_id TEXT NOT NULL,
+                  transaction_id TEXT DEFAULT NULL,
+                  pay_date TEXT NOT NULL,
+                  gross_amount REAL NOT NULL,
+                  total_deductions REAL NOT NULL,
+                  net_amount REAL NOT NULL,
+                  deductions_snapshot TEXT NOT NULL DEFAULT '[]',
+                  basic_pay REAL DEFAULT 0.0,
+                  overtime_pay REAL DEFAULT 0.0,
+                  holiday_pay REAL DEFAULT 0.0,
+                  allowances REAL DEFAULT 0.0,
+                  undertime_deduction REAL DEFAULT 0.0,
+                  absence_deduction REAL DEFAULT 0.0,
+                  earnings_snapshot TEXT DEFAULT NULL,
+                  status TEXT NOT NULL DEFAULT 'paid' CHECK(status IN ('paid', 'pending', 'skipped')),
+                  notes TEXT DEFAULT '',
+                  created_at TEXT NOT NULL,
+                  updated_at TEXT NOT NULL,
+                  FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE,
+                  FOREIGN KEY (pocket_id) REFERENCES account_pockets(id) ON DELETE RESTRICT,
+                  FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE SET NULL
+                );
+                INSERT INTO pay_slips_migration (
+                  id, job_id, pocket_id, transaction_id, pay_date, gross_amount,
+                  total_deductions, net_amount, deductions_snapshot, basic_pay,
+                  overtime_pay, holiday_pay, allowances, undertime_deduction,
+                  absence_deduction, earnings_snapshot, status, notes, created_at, updated_at
+                )
+                  SELECT
+                    id, job_id, pocket_id, transaction_id, pay_date, gross_amount,
+                    total_deductions, net_amount, deductions_snapshot, basic_pay,
+                    overtime_pay, holiday_pay, allowances, undertime_deduction,
+                    absence_deduction, earnings_snapshot, status, notes, created_at, updated_at
+                  FROM pay_slips;
+                DROP TABLE pay_slips;
+                ALTER TABLE pay_slips_migration RENAME TO pay_slips;
+                CREATE INDEX IF NOT EXISTS idx_pay_slips_job ON pay_slips(job_id);
+                CREATE INDEX IF NOT EXISTS idx_pay_slips_pay_date ON pay_slips(pay_date DESC);
+                CREATE INDEX IF NOT EXISTS idx_pay_slips_pocket ON pay_slips(pocket_id);
+                PRAGMA foreign_keys = ON;
+            `);
+        }
+    } catch (err) {
+        console.warn('[SQLite] Error migrating pay_slips unique constraint:', err);
     }
 }
 

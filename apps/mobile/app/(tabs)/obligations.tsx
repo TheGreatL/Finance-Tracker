@@ -358,7 +358,17 @@ export default function ObligationsScreen() {
         const targetJob = jobs.find((j) => j.id === input.jobId);
         await recordPaydayManual(db, input);
         await loadData();
-        if (targetJob?.pay_schedule === 'one_time') {
+        const updatedJob = await getJobById(db, input.jobId);
+        if (updatedJob && selectedJob?.id === input.jobId) {
+            setSelectedJob(updatedJob);
+        }
+        if (targetJob?.pay_schedule === 'multi_payment') {
+            if (updatedJob?.status === 'archived') {
+                showToast('Final payment logged and income closed');
+            } else {
+                showToast(`Payment logged — ${formatCurrency(updatedJob?.remaining_balance ?? 0)} remaining`);
+            }
+        } else if (targetJob?.pay_schedule === 'one_time') {
             showToast('One-time payout deposited and income closed');
         } else {
             showToast(input.mode === 'detailed' ? 'Payday recorded with attendance breakdown' : 'Payday deposited');

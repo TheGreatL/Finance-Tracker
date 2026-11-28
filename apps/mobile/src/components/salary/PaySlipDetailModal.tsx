@@ -261,6 +261,14 @@ Status: Paid (${formatTime12(paySlip.created_at)})`;
                             )}
                         </View>
 
+                        {/* Payment Notes (if recorded) */}
+                        {paySlip.notes ? (
+                            <View className="mb-4 rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/40 p-3.5">
+                                <Text className="text-[10px] uppercase font-bold text-slate-400 mb-1">Payment Notes</Text>
+                                <Text className="text-xs text-slate-700 dark:text-slate-300 leading-4">{paySlip.notes}</Text>
+                            </View>
+                        ) : null}
+
                         {/* Target Account Pocket */}
                         <View className="mb-6 rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 flex-row items-center gap-3">
                             <View className="w-10 h-10 rounded-xl bg-slate-200 dark:bg-slate-700 items-center justify-center">

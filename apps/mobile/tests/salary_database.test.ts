@@ -9,7 +9,7 @@ describe('salary database schema & migrations', () => {
             "employment_type TEXT NOT NULL CHECK(employment_type IN ('full_time', 'part_time', 'freelance', 'contract', 'other'))"
         );
         expect(SCHEMA_SQL).toContain(
-            "pay_schedule TEXT NOT NULL CHECK(pay_schedule IN ('monthly', 'semi_monthly', 'biweekly', 'weekly', 'one_time'))"
+            "pay_schedule TEXT NOT NULL CHECK(pay_schedule IN ('monthly', 'semi_monthly', 'biweekly', 'weekly', 'one_time', 'multi_payment'))"
         );
         expect(SCHEMA_SQL).toContain('payout_date TEXT DEFAULT NULL');
         expect(SCHEMA_SQL).toContain("status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'archived'))");
@@ -25,9 +25,9 @@ describe('salary database schema & migrations', () => {
         expect(SCHEMA_SQL).toContain('CREATE INDEX IF NOT EXISTS idx_job_deductions_job ON job_deductions(job_id)');
     });
 
-    it('SCHEMA_SQL defines pay_slips table with uniqueness on (job_id, pay_date)', () => {
+    it('SCHEMA_SQL defines pay_slips table allowing multiple payments per date for multi-payment jobs', () => {
         expect(SCHEMA_SQL).toContain('CREATE TABLE IF NOT EXISTS pay_slips');
-        expect(SCHEMA_SQL).toContain('UNIQUE(job_id, pay_date)');
+        expect(SCHEMA_SQL).not.toContain('UNIQUE(job_id, pay_date)');
         expect(SCHEMA_SQL).toContain('FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE');
         expect(SCHEMA_SQL).toContain('FOREIGN KEY (pocket_id) REFERENCES account_pockets(id) ON DELETE RESTRICT');
         expect(SCHEMA_SQL).toContain('CREATE INDEX IF NOT EXISTS idx_pay_slips_job ON pay_slips(job_id)');

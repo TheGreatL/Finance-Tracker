@@ -66,6 +66,7 @@ export function RecordPaydayModal({ visible, job, pockets, onClose, onSubmit }: 
     // Detailed Mode state: Statutory / Job deductions
     const [deductionsList, setDeductionsList] = useState<DeductionAdjustItem[]>([]);
     const [existingSlips, setExistingSlips] = useState<PaySlipRecord[]>([]);
+    const [targetNetAmount, setTargetNetAmount] = useState<number>(0);
     const [notes, setNotes] = useState<string>('');
 
     const [submitting, setSubmitting] = useState(false);
@@ -73,6 +74,7 @@ export function RecordPaydayModal({ visible, job, pockets, onClose, onSubmit }: 
     const keyboardInset = useKeyboardBottomInset(36);
 
     const isOneTime = job?.pay_schedule === 'one_time';
+    const isMultiPayment = job?.pay_schedule === 'multi_payment';
 
     const pocketOptions: SelectOption[] = useMemo(() => {
         return pockets.map((p) => ({
@@ -88,10 +90,12 @@ export function RecordPaydayModal({ visible, job, pockets, onClose, onSubmit }: 
         if (!visible || !job) return;
 
         const isOneTimeJob = job.pay_schedule === 'one_time';
+        const isMultiPaymentJob = job.pay_schedule === 'multi_payment';
+        const isNonRecurringJob = isOneTimeJob || isMultiPaymentJob;
         const now = new Date();
         const nextDue = getNextPayDate(job.pay_schedule, job.pay_day_1, job.pay_day_2, now, job.payout_date);
         const todayStr = now.toISOString().split('T')[0];
-        setPayDate(isOneTimeJob ? todayStr : nextDue);
+        setPayDate(isNonRecurringJob ? todayStr : nextDue);
         setSelectedPocketId(job.target_pocket_id || (pockets[0]?.id ?? ''));
         setError('');
         setNotes('');
@@ -126,13 +130,14 @@ export function RecordPaydayModal({ visible, job, pockets, onClose, onSubmit }: 
                 const db = await getDatabase();
                 const [existing, slips] = await Promise.all([
                     getDeductionsByJobId(db, job.id),
-                    isOneTimeJob ? getPaySlipsByJob(db, job.id) : Promise.resolve([])
+                    isNonRecurringJob ? getPaySlipsByJob(db, job.id) : Promise.resolve([])
                 ]);
                 setExistingSlips(slips);
 
                 const breakdown = calculateNetTakeHome(baseGross, existing, targetCutoff);
+                setTargetNetAmount(breakdown.netTakeHome);
 
-                if (isOneTimeJob && slips.length > 0) {
+                if (isNonRecurringJob && slips.length > 0) {
                     const totalPaidNet = slips.reduce((sum, s) => sum + (s.net_amount || 0), 0);
                     const totalPaidGross = slips.reduce((sum, s) => sum + (s.gross_amount || 0), 0);
                     const remainingNet = Math.max(0, Math.round((breakdown.netTakeHome - totalPaidNet) * 100) / 100);
@@ -229,6 +234,21 @@ export function RecordPaydayModal({ visible, job, pockets, onClose, onSubmit }: 
 
     const activeNetAmount = mode === 'quick' ? parseMoneyInput(quickNetStr) : detailedCalculation.netTakeHome;
 
+    const multiPaymentStats = useMemo(() => {
+        const totalPaidSoFar = Math.round(existingSlips.reduce((sum, s) => sum + (s.net_amount || 0), 0) * 100) / 100;
+        const effectiveTarget = targetNetAmount > 0 ? targetNetAmount : job?.gross_salary || 0;
+        const projectedPaid = Math.round((totalPaidSoFar + activeNetAmount) * 100) / 100;
+        const projectedRemaining = Math.max(0, Math.round((effectiveTarget - projectedPaid) * 100) / 100);
+        const willClose = isMultiPayment && effectiveTarget > 0 && projectedRemaining <= 0.01;
+        return {
+            totalPaidSoFar,
+            effectiveTarget,
+            projectedPaid,
+            projectedRemaining,
+            willClose
+        };
+    }, [existingSlips, targetNetAmount, job?.gross_salary, activeNetAmount, isMultiPayment]);
+
     if (!job) return null;
 
     const handleConfirm = async () => {
@@ -298,7 +318,7 @@ export function RecordPaydayModal({ visible, job, pockets, onClose, onSubmit }: 
                                 </View>
                                 <View>
                                     <Text className="text-base font-bold text-slate-900 dark:text-white">
-                                        {isOneTime ? 'Deposit One-Time Payout' : 'Record Payday Deposit'}
+                                        {isMultiPayment ? 'Log Payment' : isOneTime ? 'Deposit One-Time Payout' : 'Record Payday Deposit'}
                                     </Text>
                                     <Text className="text-xs text-slate-500 dark:text-slate-400">
                                         {job.company_name} • {job.title}
@@ -339,6 +359,58 @@ export function RecordPaydayModal({ visible, job, pockets, onClose, onSubmit }: 
                                         {existingSlips.length > 0
                                             ? 'Depositing this remaining balance will record the income transaction and close this one-time income.'
                                             : 'Depositing this agreed payout will record the income transaction and close this one-time income.'}
+                                    </Text>
+                                </View>
+                            )}
+
+                            {/* Multi-Payment Live Settlement Banner */}
+                            {isMultiPayment && (
+                                <View
+                                    className={`mb-4 rounded-xl p-3.5 border ${
+                                        multiPaymentStats.willClose
+                                            ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/40'
+                                            : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/40'
+                                    }`}
+                                >
+                                    <View className="flex-row items-center justify-between mb-1">
+                                        <Text
+                                            className={`text-xs font-bold ${
+                                                multiPaymentStats.willClose
+                                                    ? 'text-emerald-900 dark:text-emerald-300'
+                                                    : 'text-amber-900 dark:text-amber-300'
+                                            }`}
+                                        >
+                                            {multiPaymentStats.willClose ? 'Final Payment — Closes Job' : 'Partial Payment'}
+                                        </Text>
+                                        <View
+                                            className={`rounded px-1.5 py-0.5 ${
+                                                multiPaymentStats.willClose
+                                                    ? 'bg-emerald-200 dark:bg-emerald-900/60'
+                                                    : 'bg-amber-200 dark:bg-amber-900/60'
+                                            }`}
+                                        >
+                                            <Text
+                                                className={`text-[10px] font-bold ${
+                                                    multiPaymentStats.willClose
+                                                        ? 'text-emerald-900 dark:text-emerald-200'
+                                                        : 'text-amber-900 dark:text-amber-200'
+                                                }`}
+                                            >
+                                                Paid: {formatCurrency(multiPaymentStats.totalPaidSoFar)} /{' '}
+                                                {formatCurrency(multiPaymentStats.effectiveTarget)}
+                                            </Text>
+                                        </View>
+                                    </View>
+                                    <Text
+                                        className={`text-[11px] ${
+                                            multiPaymentStats.willClose
+                                                ? 'text-emerald-800 dark:text-emerald-300'
+                                                : 'text-amber-800 dark:text-amber-300'
+                                        }`}
+                                    >
+                                        {multiPaymentStats.willClose
+                                            ? 'Cumulative payments meet or exceed the total agreed amount. This payment will complete and close the job.'
+                                            : `${formatCurrency(multiPaymentStats.projectedRemaining)} remaining after this payment. The job will stay active.`}
                                     </Text>
                                 </View>
                             )}
@@ -645,7 +717,11 @@ export function RecordPaydayModal({ visible, job, pockets, onClose, onSubmit }: 
                                 <TextInput
                                     value={notes}
                                     onChangeText={setNotes}
-                                    placeholder="e.g. Regular cut-off, bonus included, 8 hours OT"
+                                    placeholder={
+                                        isMultiPayment
+                                            ? 'e.g. 50% Downpayment, Milestone 2, Final Balance'
+                                            : 'e.g. Regular cut-off, bonus included, 8 hours OT'
+                                    }
                                     placeholderTextColor="#94A3B8"
                                     className="h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-3.5 text-xs text-slate-900 dark:text-white"
                                 />
@@ -678,11 +754,15 @@ export function RecordPaydayModal({ visible, job, pockets, onClose, onSubmit }: 
                                     <>
                                         <Check size={18} color="#FFFFFF" />
                                         <Text className="text-sm font-bold text-white">
-                                            {isOneTime
-                                                ? existingSlips.length > 0
-                                                    ? 'Deposit Remaining Balance'
-                                                    : 'Deposit Payout & Close'
-                                                : 'Confirm Deposit'}
+                                            {isMultiPayment
+                                                ? multiPaymentStats.willClose
+                                                    ? 'Log Payment & Close'
+                                                    : 'Log Payment'
+                                                : isOneTime
+                                                  ? existingSlips.length > 0
+                                                      ? 'Deposit Remaining Balance'
+                                                      : 'Deposit Payout & Close'
+                                                  : 'Confirm Deposit'}
                                         </Text>
                                     </>
                                 )}

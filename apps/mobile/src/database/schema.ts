@@ -138,7 +138,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   title TEXT NOT NULL,
   company_name TEXT NOT NULL,
   employment_type TEXT NOT NULL CHECK(employment_type IN ('full_time', 'part_time', 'freelance', 'contract', 'other')),
-  pay_schedule TEXT NOT NULL CHECK(pay_schedule IN ('monthly', 'semi_monthly', 'biweekly', 'weekly', 'one_time')),
+  pay_schedule TEXT NOT NULL CHECK(pay_schedule IN ('monthly', 'semi_monthly', 'biweekly', 'weekly', 'one_time', 'multi_payment')),
   pay_day_1 INTEGER NOT NULL,
   pay_day_2 INTEGER DEFAULT NULL,
   payout_date TEXT DEFAULT NULL,
@@ -197,8 +197,7 @@ CREATE TABLE IF NOT EXISTS pay_slips (
   updated_at TEXT NOT NULL,
   FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE,
   FOREIGN KEY (pocket_id) REFERENCES account_pockets(id) ON DELETE RESTRICT,
-  FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE SET NULL,
-  UNIQUE(job_id, pay_date)
+  FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_pay_slips_job ON pay_slips(job_id);

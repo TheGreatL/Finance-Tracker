@@ -74,7 +74,7 @@ export function EditJobModal({ visible, job, pockets, onClose, onSubmit, onArchi
             setPaySchedule(job.pay_schedule);
             setPayDay1Str(String(job.pay_day_1));
             setPayDay2Str(job.pay_day_2 ? String(job.pay_day_2) : '30');
-            setPayoutDate(job.payout_date || new Date().toISOString().split('T')[0]);
+            setPayoutDate(job.payout_date || (job.pay_schedule === 'one_time' ? new Date().toISOString().split('T')[0] : ''));
             setDatePickerVisible(false);
             setGrossSalaryStr(formatMoneyInput(String(job.gross_salary)));
             setTargetPocketId(job.target_pocket_id);
@@ -177,7 +177,10 @@ export function EditJobModal({ visible, job, pockets, onClose, onSubmit, onArchi
         const cleanCompany = companyName.trim();
         const grossSalary = parseMoneyInput(grossSalaryStr);
         const isOneTime = paySchedule === 'one_time';
-        const d1 = isOneTime ? (payoutDate ? parseInt(payoutDate.split('-')[2], 10) || 1 : 1) : parseInt(payDay1Str, 10);
+        const isMultiPayment = paySchedule === 'multi_payment';
+        const isNonRecurring = isOneTime || isMultiPayment;
+        const cleanPayoutDate = payoutDate.trim();
+        const d1 = isNonRecurring ? (cleanPayoutDate ? parseInt(cleanPayoutDate.split('-')[2], 10) || 1 : 1) : parseInt(payDay1Str, 10);
         const d2 = paySchedule === 'semi_monthly' ? parseInt(payDay2Str, 10) : null;
 
         if (!cleanTitle) {
@@ -193,8 +196,13 @@ export function EditJobModal({ visible, job, pockets, onClose, onSubmit, onArchi
             return;
         }
         if (isOneTime) {
-            if (!payoutDate || !/^\d{4}-\d{2}-\d{2}$/.test(payoutDate.trim())) {
+            if (!cleanPayoutDate || !/^\d{4}-\d{2}-\d{2}$/.test(cleanPayoutDate)) {
                 setError('Please enter a valid payout date (YYYY-MM-DD)');
+                return;
+            }
+        } else if (isMultiPayment) {
+            if (cleanPayoutDate && !/^\d{4}-\d{2}-\d{2}$/.test(cleanPayoutDate)) {
+                setError('Please enter a valid target date (YYYY-MM-DD)');
                 return;
             }
         } else {
@@ -235,10 +243,10 @@ export function EditJobModal({ visible, job, pockets, onClose, onSubmit, onArchi
                     paySchedule,
                     payDay1: d1,
                     payDay2: d2,
-                    payoutDate: isOneTime ? payoutDate.trim() : null,
+                    payoutDate: isNonRecurring ? cleanPayoutDate || null : null,
                     grossSalary,
                     targetPocketId,
-                    isVariableSalary,
+                    isVariableSalary: isMultiPayment ? false : isVariableSalary,
                     notes: notes.trim()
                 },
                 cleanedDeductions
@@ -406,7 +414,12 @@ export function EditJobModal({ visible, job, pockets, onClose, onSubmit, onArchi
                                             return (
                                                 <Pressable
                                                     key={opt.id}
-                                                    onPress={() => setPaySchedule(opt.id)}
+                                                    onPress={() => {
+                                                        setPaySchedule(opt.id);
+                                                        if (opt.id === 'one_time' && !payoutDate) {
+                                                            setPayoutDate(new Date().toISOString().split('T')[0]);
+                                                        }
+                                                    }}
                                                     className={`flex-1 min-w-[45%] rounded-xl p-2.5 border ${
                                                         isSelected
                                                             ? 'bg-emerald-50/70 dark:bg-emerald-950/40 border-emerald-500'
@@ -431,10 +444,19 @@ export function EditJobModal({ visible, job, pockets, onClose, onSubmit, onArchi
                                     </View>
                                 </View>
 
-                                {/* Pay Dates or One-Time Payout Date */}
-                                {paySchedule === 'one_time' ? (
+                                {/* Pay Dates or One-Time / Multi-Payment Target Date */}
+                                {paySchedule === 'one_time' || paySchedule === 'multi_payment' ? (
                                     <View className="mb-3">
-                                        <Text className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Target Payout Date *</Text>
+                                        <View className="flex-row items-center justify-between mb-1">
+                                            <Text className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                                                {paySchedule === 'multi_payment' ? 'Target Completion Date (Optional)' : 'Target Payout Date *'}
+                                            </Text>
+                                            {paySchedule === 'multi_payment' && payoutDate ? (
+                                                <Pressable onPress={() => setPayoutDate('')} hitSlop={8}>
+                                                    <Text className="text-[11px] font-bold text-rose-600 dark:text-rose-400">Clear</Text>
+                                                </Pressable>
+                                            ) : null}
+                                        </View>
                                         <Pressable
                                             onPress={() => {
                                                 setDatePickerVisible(true);
@@ -449,8 +471,13 @@ export function EditJobModal({ visible, job, pockets, onClose, onSubmit, onArchi
                                         >
                                             <View className="flex-row items-center flex-1 mr-1">
                                                 <Calendar size={15} color="#18342B" />
-                                                <Text className="text-xs font-bold text-slate-900 dark:text-white ml-1.5" numberOfLines={1}>
-                                                    {formatDisplayDate(payoutDate)}
+                                                <Text
+                                                    className={`text-xs font-bold ml-1.5 ${
+                                                        payoutDate ? 'text-slate-900 dark:text-white' : 'text-slate-400 dark:text-slate-500'
+                                                    }`}
+                                                    numberOfLines={1}
+                                                >
+                                                    {payoutDate ? formatDisplayDate(payoutDate) : 'No target date set (Optional)'}
                                                 </Text>
                                             </View>
                                             <ChevronDown size={14} color="#78716C" />
@@ -491,7 +518,9 @@ export function EditJobModal({ visible, job, pockets, onClose, onSubmit, onArchi
                                 {/* Gross Salary */}
                                 <View className="mb-3">
                                     <Text className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                                        {paySchedule === 'one_time' ? 'Total Agreed Amount *' : 'Gross Earnings (Per Paycheck) *'}
+                                        {paySchedule === 'one_time' || paySchedule === 'multi_payment'
+                                            ? 'Total Agreed Amount *'
+                                            : 'Gross Earnings (Per Paycheck) *'}
                                     </Text>
                                     <View className="flex-row items-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-3.5">
                                         <Text className="text-slate-400 font-bold mr-1.5 text-sm">₱</Text>
@@ -517,24 +546,36 @@ export function EditJobModal({ visible, job, pockets, onClose, onSubmit, onArchi
                                     />
                                 </View>
 
-                                {/* Variable Salary Toggle */}
-                                <View className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3.5 mb-2">
-                                    <View className="flex-row items-center justify-between">
-                                        <View className="flex-1 mr-3">
-                                            <Text className="text-xs font-bold text-slate-900 dark:text-white">
-                                                Variable Salary (Attendance Based)
-                                            </Text>
-                                            <Text className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                                                Prompt on payday to enter actual hours, OT, undertime, or exact net payout. Disables auto-deposit.
-                                            </Text>
-                                        </View>
-                                        <Switch
-                                            value={isVariableSalary}
-                                            onValueChange={setIsVariableSalary}
-                                            trackColor={{ false: '#CBD5E1', true: '#10B981' }}
-                                        />
+                                {/* Variable Salary Toggle or Multi-Payment Info */}
+                                {paySchedule === 'multi_payment' ? (
+                                    <View className="rounded-2xl border border-emerald-200 dark:border-emerald-800/50 bg-emerald-50/70 dark:bg-emerald-950/30 p-3.5 mb-2">
+                                        <Text className="text-xs font-bold text-emerald-900 dark:text-emerald-300">
+                                            Multi-Payment Tracking Enabled
+                                        </Text>
+                                        <Text className="text-[11px] text-emerald-800 dark:text-emerald-400 mt-0.5">
+                                            Log as many partial payments as needed. This job stays active until cumulative payments meet or exceed the
+                                            total agreed amount.
+                                        </Text>
                                     </View>
-                                </View>
+                                ) : (
+                                    <View className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3.5 mb-2">
+                                        <View className="flex-row items-center justify-between">
+                                            <View className="flex-1 mr-3">
+                                                <Text className="text-xs font-bold text-slate-900 dark:text-white">
+                                                    Variable Salary (Attendance Based)
+                                                </Text>
+                                                <Text className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                                    Prompt on payday to enter actual hours, OT, undertime, or exact net payout. Disables auto-deposit.
+                                                </Text>
+                                            </View>
+                                            <Switch
+                                                value={isVariableSalary}
+                                                onValueChange={setIsVariableSalary}
+                                                trackColor={{ false: '#CBD5E1', true: '#10B981' }}
+                                            />
+                                        </View>
+                                    </View>
+                                )}
                             </View>
 
                             {/* Itemized Deductions */}

@@ -954,4 +954,143 @@ describe('salaryService database CRUD', () => {
             ).toBe(true);
         });
     });
+
+    describe('multi_payment schedule calculations and summary', () => {
+        it('normalizeMonthlySalary returns exact amount for multi_payment', () => {
+            expect(normalizeMonthlySalary(50000, 'multi_payment')).toBe(50000);
+        });
+
+        it('getNextPayDate returns payoutDate or empty string for multi_payment', () => {
+            const from = new Date(2026, 10, 15);
+            expect(getNextPayDate('multi_payment', 1, null, from, '2026-12-15')).toBe('2026-12-15');
+            expect(getNextPayDate('multi_payment', 1, null, from, null)).toBe('');
+        });
+
+        it('getJobPaymentSummary tracks partial payments and overpayment for multi_payment', async () => {
+            let paidTotal = 20000;
+            let slipsCount = 1;
+            const mockDb: any = {
+                getFirstAsync: vi.fn(async (sql: string) => {
+                    if (sql.includes('COALESCE(SUM(gross_amount), 0)')) {
+                        return { total_gross: paidTotal, total_net: paidTotal, slip_count: slipsCount };
+                    }
+                    if (sql.includes('FROM jobs')) {
+                        return {
+                            id: 'job_mp_1',
+                            title: 'Web Platform Build',
+                            company_name: 'Client Beta',
+                            employment_type: 'freelance',
+                            pay_schedule: 'multi_payment',
+                            gross_salary: 50000,
+                            salary_period: 'per_paycheck',
+                            target_pocket_id: 'pock_1',
+                            status: 'active'
+                        };
+                    }
+                    return null;
+                }),
+                getAllAsync: vi.fn(async () => [])
+            };
+
+            const partialSummary = await getJobPaymentSummary(mockDb, 'job_mp_1');
+            expect(partialSummary.totalAgreedGross).toBe(50000);
+            expect(partialSummary.totalPaidNet).toBe(20000);
+            expect(partialSummary.remainingNet).toBe(30000);
+            expect(partialSummary.isFullyPaid).toBe(false);
+            expect(partialSummary.slipCount).toBe(1);
+
+            paidTotal = 55000;
+            slipsCount = 3;
+            const overpaidSummary = await getJobPaymentSummary(mockDb, 'job_mp_1');
+            expect(overpaidSummary.remainingNet).toBe(0);
+            expect(overpaidSummary.isFullyPaid).toBe(true);
+            expect(overpaidSummary.slipCount).toBe(3);
+        });
+
+        it('getIncomeSummary excludes multi_payment jobs without a current-month target date and skips nextPayday without payout_date', async () => {
+            const now = new Date();
+            const currentYearMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+            const currentMonthDate = `${currentYearMonth}-28`;
+
+            const mockDb: any = {
+                getAllAsync: vi.fn(async (sql: string, params?: any[]) => {
+                    if (sql.includes('FROM jobs') && params?.[0] === 'active') {
+                        return [
+                            {
+                                id: 'job_mp_no_date',
+                                title: 'Open Milestone Gig',
+                                company_name: 'Client A',
+                                employment_type: 'freelance',
+                                pay_schedule: 'multi_payment',
+                                pay_day_1: 1,
+                                payout_date: null,
+                                gross_salary: 30000,
+                                salary_period: 'per_paycheck',
+                                target_pocket_id: 'pock_1',
+                                status: 'active'
+                            },
+                            {
+                                id: 'job_mp_this_month',
+                                title: 'Scheduled Milestone Gig',
+                                company_name: 'Client B',
+                                employment_type: 'contract',
+                                pay_schedule: 'multi_payment',
+                                pay_day_1: 28,
+                                payout_date: currentMonthDate,
+                                gross_salary: 40000,
+                                salary_period: 'per_paycheck',
+                                target_pocket_id: 'pock_1',
+                                status: 'active'
+                            }
+                        ];
+                    }
+                    return [];
+                }),
+                getFirstAsync: vi.fn(async () => null)
+            };
+
+            const summary = await getIncomeSummary(mockDb);
+            expect(summary.monthlyGross).toBe(40000);
+            expect(summary.nextPayday?.jobId).toBe('job_mp_this_month');
+        });
+
+        it('getIncomeSummary reports remaining_balance as nextPayday.netAmount for partially paid multi_payment jobs', async () => {
+            const now = new Date();
+            const currentYearMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+            const currentMonthDate = `${currentYearMonth}-28`;
+
+            const mockDb: any = {
+                getAllAsync: vi.fn(async (sql: string, params?: any[]) => {
+                    if (sql.includes('FROM jobs') && params?.[0] === 'active') {
+                        return [
+                            {
+                                id: 'job_mp_partial_banner',
+                                title: 'Design Retainer',
+                                company_name: 'Client C',
+                                employment_type: 'freelance',
+                                pay_schedule: 'multi_payment',
+                                pay_day_1: 28,
+                                payout_date: currentMonthDate,
+                                gross_salary: 50000,
+                                salary_period: 'per_paycheck',
+                                target_pocket_id: 'pock_1',
+                                status: 'active'
+                            }
+                        ];
+                    }
+                    return [];
+                }),
+                getFirstAsync: vi.fn(async (sql: string) => {
+                    if (sql.includes('COALESCE(SUM(gross_amount), 0)')) {
+                        return { total_gross: 20000, total_net: 20000, slip_count: 1 };
+                    }
+                    return null;
+                })
+            };
+
+            const summary = await getIncomeSummary(mockDb);
+            expect(summary.nextPayday?.jobId).toBe('job_mp_partial_banner');
+            expect(summary.nextPayday?.netAmount).toBe(30000);
+        });
+    });
 });

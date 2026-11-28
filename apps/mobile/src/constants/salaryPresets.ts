@@ -86,7 +86,8 @@ export const PAY_SCHEDULE_OPTIONS: { id: PaySchedule; label: string; description
     { id: 'monthly', label: 'Monthly', description: 'Once a month (e.g. end of month)' },
     { id: 'biweekly', label: 'Bi-Weekly', description: 'Every 2 weeks (26 pay periods/yr)' },
     { id: 'weekly', label: 'Weekly', description: 'Once every week (52 pay periods/yr)' },
-    { id: 'one_time', label: 'One-Time Payment', description: 'Single milestone, project or gig payout' }
+    { id: 'one_time', label: 'One-Time Payment', description: 'Single milestone, project or gig payout' },
+    { id: 'multi_payment', label: 'Multi-Payment', description: 'Log partial payments until total is met' }
 ];
 
 export const DEDUCTION_CATEGORY_CONFIG: Record<DeductionCategory, { label: string; color: string; badgeBg: string; badgeText: string }> = {
