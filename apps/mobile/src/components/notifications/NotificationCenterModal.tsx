@@ -174,11 +174,11 @@ export function NotificationCenterModal({
                                 let iconBg = 'bg-stone-100';
                                 let iconColor = '#57534E';
 
-                                if (item.type === 'subscription_due') {
+                                if (item.type === 'subscription_due' || item.type === 'salary_due') {
                                     IconComponent = Calendar;
                                     iconBg = 'bg-amber-100/70';
                                     iconColor = '#D97706';
-                                } else if (item.type === 'subscription_paid') {
+                                } else if (item.type === 'subscription_paid' || item.type === 'salary_deposit') {
                                     IconComponent = Wallet;
                                     iconBg = 'bg-emerald-100/80';
                                     iconColor = '#059669';

@@ -120,6 +120,7 @@ vi.mock('expo-notifications', () => ({
     setNotificationChannelAsync: vi.fn(async () => {}),
     scheduleNotificationAsync: vi.fn(async () => 'notif_123'),
     cancelScheduledNotificationAsync: vi.fn(async () => {}),
+    getAllScheduledNotificationsAsync: vi.fn(async () => []),
     AndroidImportance: { HIGH: 4 },
     AndroidNotificationPriority: { HIGH: 'high' },
     SchedulableTriggerInputTypes: { DATE: 'date' }

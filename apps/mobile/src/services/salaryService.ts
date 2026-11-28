@@ -1,4 +1,5 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
+import { sendSalaryDepositNotification, sendSalaryDueNotification } from './notificationService';
 import type {
     JobRecord,
     JobDeductionRecord,
@@ -1141,6 +1142,20 @@ async function executePaydayDeposit(db: SQLiteDatabase, job: JobRecord, payDate:
     if (!createdSlip) {
         throw new Error(`Failed to retrieve newly created pay slip ${paySlipId}`);
     }
+
+    try {
+        await sendSalaryDepositNotification({
+            jobId: job.id,
+            jobTitle: job.title,
+            companyName: job.company_name,
+            netAmount: finalNet,
+            pocketName: pocket.name || 'Account Pocket',
+            payDate
+        });
+    } catch (notifErr) {
+        console.warn('Could not send salary deposit device notification:', notifErr);
+    }
+
     return createdSlip;
 }
 
@@ -1247,6 +1262,17 @@ export async function processDuePaydays(
                                 new Date().toISOString()
                             ]
                         );
+                        try {
+                            await sendSalaryDueNotification({
+                                jobId: job.id,
+                                jobTitle: job.title,
+                                companyName: job.company_name,
+                                payDate,
+                                pocketId: job.target_pocket_id
+                            });
+                        } catch (notifErr) {
+                            console.warn('Could not send variable salary due device notification:', notifErr);
+                        }
                     }
                 } else {
                     const slip = await executePaydayDeposit(db, job, payDate);

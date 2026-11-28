@@ -1,7 +1,11 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import * as Notifications from 'expo-notifications';
 import { processDuePaydays, recordPaydayManual } from '../src/services/salaryService';
 
 describe('salary payday processing & ledger balance synchronization', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+    });
     it('processDuePaydays identifies due paydays, inserts income transaction, credits pocket, and records pay slip', async () => {
         const executed: { sql: string; params?: any[] }[] = [];
         const mockDb: any = {
@@ -109,6 +113,19 @@ describe('salary payday processing & ledger balance synchronization', () => {
         const insertNotif = executed.find((e) => e.sql.includes('INSERT INTO app_notifications'));
         expect(insertNotif).toBeDefined();
         expect(insertNotif?.params).toContain('salary_deposit');
+
+        // Verify local device push notification was also dispatched on salary-alerts channel
+        expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledWith(
+            expect.objectContaining({
+                content: expect.objectContaining({
+                    title: 'Payday Deposited: Stripe PH',
+                    sound: true
+                }),
+                trigger: expect.objectContaining({
+                    channelId: 'salary-alerts'
+                })
+            })
+        );
     });
 
     it('processDuePaydays is idempotent and skips jobs already paid on reference pay date', async () => {

@@ -3,6 +3,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as DocumentPicker from 'expo-document-picker';
 import { Share, Platform } from 'react-native';
 import { requestFileStoragePermission } from './permissionService';
+import { resyncScheduledDeviceNotifications } from './notificationService';
 
 export interface DatabaseBackup {
     version: number;
@@ -434,6 +435,12 @@ export async function importDatabaseBackup(db: SQLiteDatabase, backup: DatabaseB
     }
 
     await db.execAsync(`PRAGMA foreign_keys = ON;`);
+
+    try {
+        await resyncScheduledDeviceNotifications(db);
+    } catch (notifErr) {
+        console.warn('Could not resync device notifications after backup restore:', notifErr);
+    }
 
     return {
         success: true,

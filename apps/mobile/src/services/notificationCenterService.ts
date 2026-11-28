@@ -1,7 +1,8 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { getActiveLoans, getEffectiveNextDueDate } from './loanService';
+import { NOTIFICATION_CHANNELS, sendLocalNotification } from './notificationService';
 
-export type AppNotificationType = 'subscription_due' | 'subscription_paid' | 'loan_due' | 'system';
+export type AppNotificationType = 'subscription_due' | 'subscription_paid' | 'loan_due' | 'salary_deposit' | 'salary_due' | 'system';
 
 export interface AppNotificationRecord {
     id: string;
@@ -136,6 +137,12 @@ export async function syncAppNotificationsFromSchedule(db: SQLiteDatabase, refer
 
             if (res.changes && res.changes > 0) {
                 createdCount++;
+                await sendLocalNotification({
+                    title,
+                    body,
+                    data: { subscriptionId: sub.id, dueDate: sub.next_billing_date },
+                    channelId: NOTIFICATION_CHANNELS.SUBSCRIPTION_REMINDERS
+                }).catch(() => {});
             }
         }
     } catch (err) {
@@ -179,6 +186,12 @@ export async function syncAppNotificationsFromSchedule(db: SQLiteDatabase, refer
 
             if (res.changes && res.changes > 0) {
                 createdCount++;
+                await sendLocalNotification({
+                    title,
+                    body,
+                    data: { loanId: loan.id, dueDate: loan.effectiveDueDate },
+                    channelId: NOTIFICATION_CHANNELS.LOAN_REMINDERS
+                }).catch(() => {});
             }
         }
     } catch (err) {

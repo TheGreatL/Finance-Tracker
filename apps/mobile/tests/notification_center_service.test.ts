@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import * as Notifications from 'expo-notifications';
 import {
     addAppNotification,
     getAppNotifications,
@@ -16,6 +17,7 @@ describe('notificationCenterService', () => {
     let storedRows: AppNotificationRecord[] = [];
 
     beforeEach(() => {
+        vi.clearAllMocks();
         executedSql = [];
         storedRows = [
             {
@@ -144,5 +146,17 @@ describe('notificationCenterService', () => {
             0,
             expect.any(String)
         );
+        // Should also dispatch local device notifications for brand-new due alerts
+        expect(Notifications.scheduleNotificationAsync).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not dispatch duplicate device notifications when due alerts already exist in app_notifications', async () => {
+        mockDb.runAsync = vi.fn(async () => ({ changes: 0, lastInsertRowId: 0 }));
+
+        const refDate = new Date(2026, 9, 31, 10, 0, 0);
+        const syncedCount = await syncAppNotificationsFromSchedule(mockDb, refDate);
+
+        expect(syncedCount).toBe(0);
+        expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
     });
 });

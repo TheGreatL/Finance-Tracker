@@ -57,6 +57,7 @@ import {
     syncAppNotificationsFromSchedule,
     type AppNotificationRecord
 } from '@/src/services/notificationCenterService';
+import { resyncScheduledDeviceNotifications } from '@/src/services/notificationService';
 import type {
     Institution,
     AccountPocket,
@@ -117,6 +118,7 @@ export default function DashboardScreen() {
     const [notifications, setNotifications] = useState<AppNotificationRecord[]>([]);
     const [unreadNotificationsCount, setUnreadNotificationsCount] = useState<number>(0);
     const [notificationCenterVisible, setNotificationCenterVisible] = useState<boolean>(false);
+    const hasResyncedDeviceNotifsRef = useRef(false);
 
     // Modals state
     const [addAccountVisible, setAddAccountVisible] = useState(false);
@@ -212,6 +214,14 @@ export default function DashboardScreen() {
 
             // Sync upcoming scheduled bills & loans into app notification records
             await syncAppNotificationsFromSchedule(db);
+
+            // Re-sync OS scheduled push reminders once per app session (repairs missing IDs after permission grant or backup restore)
+            if (!hasResyncedDeviceNotifsRef.current) {
+                hasResyncedDeviceNotifsRef.current = true;
+                resyncScheduledDeviceNotifications(db).catch((err) => {
+                    console.warn('Could not resync scheduled device notifications:', err);
+                });
+            }
 
             const [insts, pocks, txs, loansSum, subsSum, notifs, unread, incSum] = await Promise.all([
                 getInstitutionsWithBalances(db),
