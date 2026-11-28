@@ -710,8 +710,13 @@ export default function ObligationsScreen() {
                                 onPress={() => {
                                     const targetJob = jobs.find((j) => j.id === incomeSummary.nextPayday?.jobId);
                                     if (targetJob) {
-                                        setRecordPaydayJob(targetJob);
-                                        setRecordPaydayVisible(true);
+                                        if (incomeSummary.nextPayday?.isRecorded) {
+                                            setSelectedJob(targetJob);
+                                            setJobDetailVisible(true);
+                                        } else {
+                                            setRecordPaydayJob(targetJob);
+                                            setRecordPaydayVisible(true);
+                                        }
                                     }
                                 }}
                             />

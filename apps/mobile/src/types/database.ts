@@ -234,6 +234,10 @@ export interface JobRecord {
     total_paid?: number;
     payments_count?: number;
     is_fully_paid?: boolean;
+    next_pay_date?: string;
+    next_pay_cutoff?: DeductionCutoff;
+    next_pay_is_recorded?: boolean;
+    next_pay_recorded_amount?: number;
 }
 
 export interface JobDeductionRecord {

@@ -6,6 +6,7 @@ import {
     categorizeDeductions,
     clampDayToMonth,
     getNextPayDate,
+    getSemiMonthlyCutoffForDate,
     createJob,
     getAllJobs,
     getJobById,
@@ -1091,6 +1092,89 @@ describe('salaryService database CRUD', () => {
             const summary = await getIncomeSummary(mockDb);
             expect(summary.nextPayday?.jobId).toBe('job_mp_partial_banner');
             expect(summary.nextPayday?.netAmount).toBe(30000);
+        });
+    });
+
+    describe('semi-monthly cutoff consistency & recorded payday status', () => {
+        it('getSemiMonthlyCutoffForDate identifies first_cutoff and second_cutoff regardless of pay_day order', () => {
+            expect(getSemiMonthlyCutoffForDate('2026-11-13', 13, 28)).toBe('first_cutoff');
+            expect(getSemiMonthlyCutoffForDate('2026-11-28', 13, 28)).toBe('second_cutoff');
+            expect(getSemiMonthlyCutoffForDate('2026-11-13', 28, 13)).toBe('first_cutoff');
+            expect(getSemiMonthlyCutoffForDate('2026-11-28', 28, 13)).toBe('second_cutoff');
+        });
+
+        it('getAllJobs, getJobById, and getIncomeSummary compute identical cutoff-specific net pay (10850 vs 10551.48 bug)', async () => {
+            const refDate = new Date(2026, 10, 28, 12, 0, 0); // Nov 28, 2026 -> 2nd cutoff
+            const jobRow = {
+                id: 'job_java_dev',
+                title: 'Junior Java Developer',
+                company_name: 'CTSI/UES',
+                employment_type: 'full_time',
+                pay_schedule: 'semi_monthly',
+                pay_day_1: 13,
+                pay_day_2: 28,
+                gross_salary: 12500,
+                salary_period: 'per_paycheck',
+                target_pocket_id: 'pock_ub',
+                status: 'active',
+                created_at: '2026-11-01',
+                updated_at: '2026-11-01',
+                pocket_name: 'Regular Savings'
+            };
+            const deductions = [
+                { id: 'd1', job_id: 'job_java_dev', name: 'Income Tax', category: 'tax', amount: 98.52, pay_cutoff: 'first_cutoff' },
+                { id: 'd2', job_id: 'job_java_dev', name: 'Pag-IBIG', category: 'statutory', amount: 200, pay_cutoff: 'first_cutoff' },
+                { id: 'd3', job_id: 'job_java_dev', name: 'SSS', category: 'statutory', amount: 1125, pay_cutoff: 'second_cutoff' },
+                { id: 'd4', job_id: 'job_java_dev', name: 'PhilHealth', category: 'statutory', amount: 525, pay_cutoff: 'second_cutoff' }
+            ];
+
+            const mockDb: any = {
+                getAllAsync: vi.fn(async (sql: string, params?: any[]) => {
+                    if (sql.includes('FROM jobs')) {
+                        if (params?.[0] === 'archived') return [];
+                        return [jobRow];
+                    }
+                    if (sql.includes('FROM job_deductions')) {
+                        return deductions;
+                    }
+                    return [];
+                }),
+                getFirstAsync: vi.fn(async (sql: string) => {
+                    if (sql.includes('FROM jobs')) return jobRow;
+                    if (sql.includes('FROM pay_slips WHERE job_id = ? AND pay_date = ?')) {
+                        return { id: 'ps_today', net_amount: 10850 };
+                    }
+                    return null;
+                })
+            };
+
+            const jobs = await getAllJobs(mockDb, 'active', refDate);
+            const single = await getJobById(mockDb, 'job_java_dev', refDate);
+            const summary = await getIncomeSummary(mockDb, refDate);
+
+            // Second cutoff deductions = 1125 + 525 = 1650 -> Net = 12500 - 1650 = 10850 (NOT 10551.48!)
+            expect(jobs[0].net_take_home).toBe(10850);
+            expect(jobs[0].total_deductions).toBe(1650);
+            expect(jobs[0].deductions_count).toBe(2);
+            expect(jobs[0].next_pay_cutoff).toBe('second_cutoff');
+            expect(jobs[0].next_pay_date).toBe('2026-11-28');
+            expect(jobs[0].next_pay_is_recorded).toBe(true);
+            expect(jobs[0].next_pay_recorded_amount).toBe(10850);
+
+            // Monthly totals still include all 4 deductions across both cutoffs: 25000 - 1948.52 = 23051.48
+            expect(jobs[0].monthly_gross).toBe(25000);
+            expect(jobs[0].monthly_deductions).toBe(1948.52);
+            expect(jobs[0].monthly_net).toBe(23051.48);
+
+            // getJobById matches getAllJobs
+            expect(single?.net_take_home).toBe(10850);
+            expect(single?.total_deductions).toBe(1650);
+            expect(single?.next_pay_is_recorded).toBe(true);
+
+            // getIncomeSummary matches JobCard & reports recorded status
+            expect(summary.nextPayday?.netAmount).toBe(10850);
+            expect(summary.nextPayday?.isRecorded).toBe(true);
+            expect(summary.nextPayday?.recordedAmount).toBe(10850);
         });
     });
 });

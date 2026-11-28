@@ -15,7 +15,15 @@ export function JobCard({ job, onPress }: JobCardProps) {
     const isArchived = job.status === 'archived';
     const isOneTime = job.pay_schedule === 'one_time';
     const isMultiPayment = job.pay_schedule === 'multi_payment';
+    const isSemiMonthly = job.pay_schedule === 'semi_monthly';
     const isSettledBadge = isArchived && (isOneTime || isMultiPayment);
+    const isNextPayRecorded = Boolean(!isArchived && !isOneTime && !isMultiPayment && job.next_pay_is_recorded);
+    const cutoffLabel =
+        isSemiMonthly && job.next_pay_cutoff && job.next_pay_cutoff !== 'both'
+            ? job.next_pay_cutoff === 'first_cutoff'
+                ? '1st Cut-off'
+                : '2nd Cut-off'
+            : null;
 
     const targetNet = job.net_take_home ?? job.gross_salary;
     const totalPaid = job.total_paid ?? 0;
@@ -27,15 +35,17 @@ export function JobCard({ job, onPress }: JobCardProps) {
         if (isArchived) return null;
         if (isMultiPayment && !job.payout_date) return null;
         const now = new Date();
-        const nextDate = getNextPayDate(job.pay_schedule, job.pay_day_1, job.pay_day_2, now, job.payout_date);
+        const pad = (n: number) => String(n).padStart(2, '0');
+        const todayStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+        const nextDate = job.next_pay_date || getNextPayDate(job.pay_schedule, job.pay_day_1, job.pay_day_2, now, job.payout_date);
         if (!nextDate) return null;
-        const diffTime = new Date(nextDate).getTime() - new Date(now.toISOString().split('T')[0]).getTime();
+        const diffTime = new Date(nextDate).getTime() - new Date(todayStr).getTime();
         const daysRemaining = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
         return {
             date: nextDate,
             daysRemaining
         };
-    }, [isArchived, isMultiPayment, job.pay_schedule, job.pay_day_1, job.pay_day_2, job.payout_date]);
+    }, [isArchived, isMultiPayment, job.next_pay_date, job.pay_schedule, job.pay_day_1, job.pay_day_2, job.payout_date]);
 
     const employmentTypeLabel = useMemo(() => {
         switch (job.employment_type) {
@@ -188,7 +198,11 @@ export function JobCard({ job, onPress }: JobCardProps) {
                         {/* Deductions line tag */}
                         <View className="flex-row items-center justify-between pt-1.5 border-t border-slate-200/60 dark:border-slate-700/60">
                             <Text className="text-[11px] text-slate-500 dark:text-slate-400">
-                                {job.deductions_count ? `${job.deductions_count} Itemized Deductions` : 'No Deductions'}
+                                {job.deductions_count
+                                    ? `${job.deductions_count} ${job.deductions_count === 1 ? 'Deduction' : 'Deductions'}${cutoffLabel ? ` (${cutoffLabel})` : ''}`
+                                    : cutoffLabel
+                                      ? `No Deductions (${cutoffLabel})`
+                                      : 'No Deductions'}
                             </Text>
                             <Text className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
                                 - {formatCurrency(job.total_deductions ?? 0)}
@@ -202,27 +216,37 @@ export function JobCard({ job, onPress }: JobCardProps) {
             <View className="flex-row items-center justify-between pt-1">
                 {!isArchived && nextPayInfo ? (
                     <View className="flex-row items-center gap-1.5">
-                        <Calendar size={13} className="text-amber-500" />
-                        <Text className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                            {isMultiPayment
-                                ? nextPayInfo.daysRemaining < 0
-                                    ? 'Target Past Due'
-                                    : nextPayInfo.daysRemaining === 0
-                                      ? 'Target Today'
-                                      : `Target in ${nextPayInfo.daysRemaining} days`
-                                : isOneTime
+                        {isNextPayRecorded ? (
+                            <CheckCircle2 size={13} className="text-emerald-600 dark:text-emerald-400" />
+                        ) : (
+                            <Calendar size={13} className="text-amber-500" />
+                        )}
+                        <Text
+                            className={`text-xs font-semibold ${
+                                isNextPayRecorded ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-700 dark:text-slate-300'
+                            }`}
+                        >
+                            {isNextPayRecorded
+                                ? 'Pay Slip Recorded'
+                                : isMultiPayment
                                   ? nextPayInfo.daysRemaining < 0
-                                      ? 'Payout Pending'
+                                      ? 'Target Past Due'
                                       : nextPayInfo.daysRemaining === 0
-                                        ? 'Payout Today'
-                                        : nextPayInfo.daysRemaining === 1
-                                          ? 'Payout Tomorrow'
-                                          : `Payout in ${nextPayInfo.daysRemaining} days`
-                                  : nextPayInfo.daysRemaining === 0
-                                    ? 'Payday Today'
-                                    : nextPayInfo.daysRemaining === 1
-                                      ? 'Payday Tomorrow'
-                                      : `Payday in ${nextPayInfo.daysRemaining} days`}
+                                        ? 'Target Today'
+                                        : `Target in ${nextPayInfo.daysRemaining} days`
+                                  : isOneTime
+                                    ? nextPayInfo.daysRemaining < 0
+                                        ? 'Payout Pending'
+                                        : nextPayInfo.daysRemaining === 0
+                                          ? 'Payout Today'
+                                          : nextPayInfo.daysRemaining === 1
+                                            ? 'Payout Tomorrow'
+                                            : `Payout in ${nextPayInfo.daysRemaining} days`
+                                    : nextPayInfo.daysRemaining === 0
+                                      ? 'Payday Today'
+                                      : nextPayInfo.daysRemaining === 1
+                                        ? 'Payday Tomorrow'
+                                        : `Payday in ${nextPayInfo.daysRemaining} days`}
                             <Text className="text-[11px] font-normal text-slate-400"> • {formatDisplayDate(nextPayInfo.date)}</Text>
                         </Text>
                     </View>

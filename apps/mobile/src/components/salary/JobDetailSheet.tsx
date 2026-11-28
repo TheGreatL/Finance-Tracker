@@ -4,7 +4,13 @@ import { X, Edit3, Calendar, Wallet, Building2, FileText, ChevronRight, Archive,
 import type { JobRecord, JobDeductionRecord, PaySlipRecord } from '../../types/database';
 import { formatCurrency, formatDisplayDate, formatTime12 } from '../../utils/formatters';
 import { getDatabase } from '../../database/db';
-import { getDeductionsByJobId, getPaySlipsByJob, getNextPayDate, calculateNetTakeHome } from '../../services/salaryService';
+import {
+    getDeductionsByJobId,
+    getPaySlipsByJob,
+    getNextPayDate,
+    getSemiMonthlyCutoffForDate,
+    calculateNetTakeHome
+} from '../../services/salaryService';
 import { DEDUCTION_CATEGORY_CONFIG } from '../../constants/salaryPresets';
 import { PocketBadge } from '../accounts/PocketBadge';
 
@@ -48,17 +54,15 @@ export function JobDetailSheet({ visible, job, onClose, onEdit, onRecordPayday, 
     const isNonRecurring = isOneTime || isMultiPayment;
     const isSemiMonthly = job.pay_schedule === 'semi_monthly';
     const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const todayStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
     const rawNextDate = !isArchived ? getNextPayDate(job.pay_schedule, job.pay_day_1, job.pay_day_2, now, job.payout_date) : null;
     const nextDate = rawNextDate || null;
-    const diffTime = nextDate ? new Date(nextDate).getTime() - new Date(now.toISOString().split('T')[0]).getTime() : 0;
+    const diffTime = nextDate ? new Date(nextDate).getTime() - new Date(todayStr).getTime() : 0;
     const daysRemaining = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
 
-    const targetCutoff =
-        isSemiMonthly && nextDate
-            ? Math.abs(parseInt(nextDate.split('-')[2], 10) - job.pay_day_1) <= Math.abs(parseInt(nextDate.split('-')[2], 10) - (job.pay_day_2 || 30))
-                ? 'first_cutoff'
-                : 'second_cutoff'
-            : 'both';
+    const targetCutoff = isSemiMonthly && nextDate ? getSemiMonthlyCutoffForDate(nextDate, job.pay_day_1, job.pay_day_2) : 'both';
+    const recordedSlipForNextDate = !isArchived && !isNonRecurring && nextDate ? paySlips.find((s) => s.pay_date === nextDate) : undefined;
     const upcomingBreakdown = calculateNetTakeHome(job.gross_salary, deductions, targetCutoff);
     const totalPaidNet = Math.round(paySlips.reduce((sum, s) => sum + (s.net_amount || 0), 0) * 100) / 100;
     const hasExistingPayouts = isNonRecurring && paySlips.length > 0;
@@ -175,6 +179,25 @@ export function JobDetailSheet({ visible, job, onClose, onEdit, onRecordPayday, 
                                                   : 'Historical pay slips and past deductions are preserved.'}
                                         </Text>
                                     </View>
+                                </View>
+                            ) : recordedSlipForNextDate ? (
+                                <View className="mb-4 flex-row items-center justify-between rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 p-3.5 border border-emerald-200 dark:border-emerald-800/50">
+                                    <View className="flex-row items-center gap-2.5 flex-1 mr-2">
+                                        <CheckCircle2 size={18} className="text-emerald-600 dark:text-emerald-400" />
+                                        <View className="flex-1">
+                                            <Text className="text-xs font-bold text-emerald-900 dark:text-emerald-300">Pay Slip Recorded</Text>
+                                            <Text className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                                                Deposited {formatCurrency(recordedSlipForNextDate.net_amount)} on{' '}
+                                                {formatDisplayDate(recordedSlipForNextDate.pay_date)}
+                                            </Text>
+                                        </View>
+                                    </View>
+                                    <Pressable
+                                        onPress={() => onViewPaySlip(recordedSlipForNextDate)}
+                                        className="rounded-xl bg-emerald-600 active:bg-emerald-700 px-3 py-1.5"
+                                    >
+                                        <Text className="text-xs font-bold text-white">View Slip</Text>
+                                    </Pressable>
                                 </View>
                             ) : (
                                 <View className="mb-4 flex-row items-center justify-between rounded-2xl bg-amber-50 dark:bg-amber-950/30 p-3.5 border border-amber-200 dark:border-amber-800/50">

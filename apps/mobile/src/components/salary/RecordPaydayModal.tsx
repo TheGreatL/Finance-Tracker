@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Modal, View, Text, TextInput, Pressable, ScrollView, Platform, KeyboardAvoidingView, ActivityIndicator, Switch } from 'react-native';
-import { X, Check, Calendar, AlertCircle, Briefcase } from 'lucide-react-native';
+import { X, Check, Calendar, AlertCircle, Briefcase, CheckCircle2 } from 'lucide-react-native';
 import type {
     JobRecord,
+    JobDeductionRecord,
     AccountPocket,
     RecordPaydayInput,
     DeductionSnapshotItem,
@@ -19,6 +20,7 @@ import { getDatabase } from '../../database/db';
 import {
     getDeductionsByJobId,
     getNextPayDate,
+    getSemiMonthlyCutoffForDate,
     calculateNetTakeHome,
     calculateAdjustedEarnings,
     getPaySlipsByJob
@@ -64,6 +66,7 @@ export function RecordPaydayModal({ visible, job, pockets, onClose, onSubmit }: 
     const [absencesStr, setAbsencesStr] = useState<string>('');
 
     // Detailed Mode state: Statutory / Job deductions
+    const [rawJobDeductions, setRawJobDeductions] = useState<JobDeductionRecord[]>([]);
     const [deductionsList, setDeductionsList] = useState<DeductionAdjustItem[]>([]);
     const [existingSlips, setExistingSlips] = useState<PaySlipRecord[]>([]);
     const [targetNetAmount, setTargetNetAmount] = useState<number>(0);
@@ -93,9 +96,11 @@ export function RecordPaydayModal({ visible, job, pockets, onClose, onSubmit }: 
         const isMultiPaymentJob = job.pay_schedule === 'multi_payment';
         const isNonRecurringJob = isOneTimeJob || isMultiPaymentJob;
         const now = new Date();
+        const pad = (n: number) => String(n).padStart(2, '0');
+        const todayStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
         const nextDue = getNextPayDate(job.pay_schedule, job.pay_day_1, job.pay_day_2, now, job.payout_date);
-        const todayStr = now.toISOString().split('T')[0];
-        setPayDate(isNonRecurringJob ? todayStr : nextDue);
+        const initialDate = isNonRecurringJob ? todayStr : nextDue;
+        setPayDate(initialDate);
         setSelectedPocketId(job.target_pocket_id || (pockets[0]?.id ?? ''));
         setError('');
         setNotes('');
@@ -114,24 +119,15 @@ export function RecordPaydayModal({ visible, job, pockets, onClose, onSubmit }: 
         setAbsencesStr('');
 
         // Determine target cutoff for semi-monthly jobs
-        let targetCutoff: DeductionCutoff = 'both';
-        if (job.pay_schedule === 'semi_monthly') {
-            const payDayNum = parseInt(nextDue.split('-')[2], 10);
-            const d1 = Math.min(job.pay_day_1, job.pay_day_2 || 30);
-            const d2 = Math.max(job.pay_day_1, job.pay_day_2 || 30);
-            const diff1 = Math.abs(payDayNum - d1);
-            const diff2 = Math.abs(payDayNum - d2);
-            targetCutoff = diff1 <= diff2 ? 'first_cutoff' : 'second_cutoff';
-        }
+        const targetCutoff: DeductionCutoff =
+            job.pay_schedule === 'semi_monthly' ? getSemiMonthlyCutoffForDate(initialDate, job.pay_day_1, job.pay_day_2) : 'both';
 
-        // Fetch configured deductions
+        // Fetch configured deductions and existing pay slips for ALL job schedules
         (async () => {
             try {
                 const db = await getDatabase();
-                const [existing, slips] = await Promise.all([
-                    getDeductionsByJobId(db, job.id),
-                    isNonRecurringJob ? getPaySlipsByJob(db, job.id) : Promise.resolve([])
-                ]);
+                const [existing, slips] = await Promise.all([getDeductionsByJobId(db, job.id), getPaySlipsByJob(db, job.id)]);
+                setRawJobDeductions(existing);
                 setExistingSlips(slips);
 
                 const breakdown = calculateNetTakeHome(baseGross, existing, targetCutoff);
@@ -233,6 +229,33 @@ export function RecordPaydayModal({ visible, job, pockets, onClose, onSubmit }: 
     }, [basicPayStr, overtimePayStr, holidayPayStr, allowancesStr, undertimeStr, absencesStr, deductionsList]);
 
     const activeNetAmount = mode === 'quick' ? parseMoneyInput(quickNetStr) : detailedCalculation.netTakeHome;
+
+    const existingSlipForSelectedDate = useMemo(() => {
+        if (isMultiPayment) return null;
+        return existingSlips.find((s) => s.pay_date === payDate) ?? null;
+    }, [existingSlips, payDate, isMultiPayment]);
+
+    const handleSelectPayDate = (selectedDate: string) => {
+        setPayDate(selectedDate);
+        setDatePickerVisible(false);
+        setError('');
+
+        if (job && job.pay_schedule === 'semi_monthly' && rawJobDeductions.length > 0) {
+            let baseGross = job.gross_salary;
+            if (job.salary_period === 'monthly') {
+                baseGross = Math.round((job.gross_salary / 2) * 100) / 100;
+            }
+            const nextCutoff = getSemiMonthlyCutoffForDate(selectedDate, job.pay_day_1, job.pay_day_2);
+            const breakdown = calculateNetTakeHome(baseGross, rawJobDeductions, nextCutoff);
+            setQuickNetStr(formatMoneyInput(String(breakdown.netTakeHome)));
+            setDeductionsList((prev) =>
+                prev.map((d) => {
+                    const cutoff = d.payCutoff || 'both';
+                    return { ...d, enabled: cutoff === 'both' || cutoff === nextCutoff };
+                })
+            );
+        }
+    };
 
     const multiPaymentStats = useMemo(() => {
         const totalPaidSoFar = Math.round(existingSlips.reduce((sum, s) => sum + (s.net_amount || 0), 0) * 100) / 100;
@@ -343,6 +366,20 @@ export function RecordPaydayModal({ visible, job, pockets, onClose, onSubmit }: 
                                     <Text className="text-xs font-medium text-rose-700 dark:text-rose-300 flex-1">{error}</Text>
                                 </View>
                             ) : null}
+
+                            {/* Already Recorded Status Banner */}
+                            {existingSlipForSelectedDate && (
+                                <View className="mb-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 p-3.5 border border-emerald-200 dark:border-emerald-800/50 flex-row items-start gap-2.5">
+                                    <CheckCircle2 size={18} className="text-emerald-600 dark:text-emerald-400 mt-0.5" />
+                                    <View className="flex-1">
+                                        <Text className="text-xs font-bold text-emerald-900 dark:text-emerald-300">Pay Slip Already Recorded</Text>
+                                        <Text className="text-[11px] text-emerald-800 dark:text-emerald-400 mt-0.5">
+                                            A deposit of {formatCurrency(existingSlipForSelectedDate.net_amount)} was already recorded for{' '}
+                                            {formatDisplayDate(payDate)}. Select a different pay date to record another cut-off.
+                                        </Text>
+                                    </View>
+                                </View>
+                            )}
 
                             {/* One-Time Payout Status Banner */}
                             {isOneTime && (
@@ -743,13 +780,22 @@ export function RecordPaydayModal({ visible, job, pockets, onClose, onSubmit }: 
 
                             <Pressable
                                 onPress={handleConfirm}
-                                disabled={submitting || activeNetAmount <= 0}
+                                disabled={submitting || activeNetAmount <= 0 || Boolean(existingSlipForSelectedDate)}
                                 className={`flex-1 h-12 rounded-xl flex-row items-center justify-center gap-2 ${
-                                    submitting || activeNetAmount <= 0 ? 'bg-emerald-400 opacity-60' : 'bg-emerald-600 active:bg-emerald-700'
+                                    existingSlipForSelectedDate
+                                        ? 'bg-slate-200 dark:bg-slate-800'
+                                        : submitting || activeNetAmount <= 0
+                                          ? 'bg-emerald-400 opacity-60'
+                                          : 'bg-emerald-600 active:bg-emerald-700'
                                 }`}
                             >
                                 {submitting ? (
                                     <ActivityIndicator size="small" color="#FFFFFF" />
+                                ) : existingSlipForSelectedDate ? (
+                                    <>
+                                        <CheckCircle2 size={16} color="#059669" />
+                                        <Text className="text-sm font-bold text-emerald-700 dark:text-emerald-400">Already Recorded</Text>
+                                    </>
                                 ) : (
                                     <>
                                         <Check size={18} color="#FFFFFF" />
@@ -775,10 +821,7 @@ export function RecordPaydayModal({ visible, job, pockets, onClose, onSubmit }: 
             <DatePickerModal
                 visible={datePickerVisible}
                 initialDate={payDate}
-                onSelectDate={(d: string) => {
-                    setPayDate(d);
-                    setDatePickerVisible(false);
-                }}
+                onSelectDate={handleSelectPayDate}
                 onClose={() => setDatePickerVisible(false)}
             />
         </>

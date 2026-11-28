@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, Pressable } from 'react-native';
-import { Briefcase, ChevronRight, Calendar } from 'lucide-react-native';
+import { Briefcase, ChevronRight, Calendar, CheckCircle2 } from 'lucide-react-native';
 import { formatCurrency, formatDisplayDate } from '../../utils/formatters';
 
 interface UpcomingPaydayBannerProps {
@@ -13,6 +13,8 @@ interface UpcomingPaydayBannerProps {
         pocketName: string;
         daysRemaining: number;
         isVariableSalary?: boolean;
+        isRecorded?: boolean;
+        recordedAmount?: number;
     };
     onPress?: () => void;
     className?: string;
@@ -21,18 +23,22 @@ interface UpcomingPaydayBannerProps {
 export function UpcomingPaydayBanner({ nextPayday, onPress, className = '' }: UpcomingPaydayBannerProps) {
     if (!nextPayday) return null;
 
+    const isRecorded = Boolean(nextPayday.isRecorded);
     const isVariable = Boolean(nextPayday.isVariableSalary);
-    const dueBadge = isVariable
-        ? nextPayday.daysRemaining === 0
-            ? 'Confirm Payday'
+    const dueBadge = isRecorded
+        ? 'Pay Slip Recorded'
+        : isVariable
+          ? nextPayday.daysRemaining === 0
+              ? 'Confirm Payday'
+              : nextPayday.daysRemaining === 1
+                ? 'Due Tomorrow'
+                : `In ${nextPayday.daysRemaining}d`
+          : nextPayday.daysRemaining === 0
+            ? 'Payday Today'
             : nextPayday.daysRemaining === 1
-              ? 'Due Tomorrow'
-              : `In ${nextPayday.daysRemaining}d`
-        : nextPayday.daysRemaining === 0
-          ? 'Payday Today'
-          : nextPayday.daysRemaining === 1
-            ? 'Tomorrow'
-            : `In ${nextPayday.daysRemaining}d`;
+              ? 'Tomorrow'
+              : `In ${nextPayday.daysRemaining}d`;
+    const displayAmount = isRecorded && nextPayday.recordedAmount !== undefined ? nextPayday.recordedAmount : nextPayday.netAmount;
 
     return (
         <View className={`px-5 mb-4 ${className}`}>
@@ -43,7 +49,7 @@ export function UpcomingPaydayBanner({ nextPayday, onPress, className = '' }: Up
                 <View className="flex-row items-center justify-between">
                     <View className="flex-row items-center gap-2.5 flex-1 mr-2">
                         <View className="w-9 h-9 rounded-xl bg-emerald-600 dark:bg-emerald-500 items-center justify-center">
-                            <Briefcase size={18} color="#FFFFFF" />
+                            {isRecorded ? <CheckCircle2 size={18} color="#FFFFFF" /> : <Briefcase size={18} color="#FFFFFF" />}
                         </View>
                         <View className="flex-1">
                             <View className="flex-row items-center gap-1.5">
@@ -52,14 +58,16 @@ export function UpcomingPaydayBanner({ nextPayday, onPress, className = '' }: Up
                                 </Text>
                             </View>
                             <Text className="text-[11px] text-emerald-800 dark:text-emerald-400 font-semibold mt-0.5">
-                                Expected Net: {formatCurrency(nextPayday.netAmount)}
+                                {isRecorded ? 'Deposited: ' : 'Expected Net: '}
+                                {formatCurrency(displayAmount)}
                                 <Text className="text-[10px] text-slate-500 font-normal"> to {nextPayday.pocketName}</Text>
                             </Text>
                         </View>
                     </View>
 
                     <View className="items-end gap-1">
-                        <View className="rounded-full bg-emerald-100 dark:bg-emerald-900/60 px-2.5 py-0.5">
+                        <View className="flex-row items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-900/60 px-2.5 py-0.5">
+                            {isRecorded && <CheckCircle2 size={10} color="#065F46" />}
                             <Text className="text-[10px] font-bold text-emerald-800 dark:text-emerald-300">{dueBadge}</Text>
                         </View>
                         <View className="flex-row items-center gap-0.5">

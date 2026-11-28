@@ -58,6 +58,8 @@ export interface IncomeSummary {
         institutionColor?: string;
         daysRemaining: number;
         isVariableSalary?: boolean;
+        isRecorded?: boolean;
+        recordedAmount?: number;
     };
 }
 
@@ -248,6 +250,25 @@ export function categorizeDeductions(
 export function clampDayToMonth(year: number, monthIndex: number, targetDay: number): number {
     const lastDayOfMonth = new Date(year, monthIndex + 1, 0).getDate();
     return Math.min(Math.max(1, targetDay), lastDayOfMonth);
+}
+
+/**
+ * Determines which semi-monthly cut-off ('first_cutoff' or 'second_cutoff') a given YYYY-MM-DD pay date belongs to.
+ */
+export function getSemiMonthlyCutoffForDate(payDate: string, payDay1: number, payDay2?: number | null): DeductionCutoff {
+    if (!payDate || !payDate.includes('-')) return 'both';
+    const payDayNum = parseInt(payDate.split('-')[2], 10);
+    if (isNaN(payDayNum)) return 'both';
+    const d1 = Math.min(payDay1, payDay2 || 30);
+    const d2 = Math.max(payDay1, payDay2 || 30);
+    const diff1 = Math.abs(payDayNum - d1);
+    const diff2 = Math.abs(payDayNum - d2);
+    return diff1 <= diff2 ? 'first_cutoff' : 'second_cutoff';
+}
+
+function formatLocalISODate(date: Date): string {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 /**
@@ -490,10 +511,94 @@ export async function getJobPaymentSummary(db: SQLiteDatabase, jobId: string): P
     };
 }
 
+async function enrichJobRecord(db: SQLiteDatabase, row: any, referenceDate: Date = new Date()): Promise<JobRecord> {
+    const deductions = await getDeductionsByJobId(db, row.id);
+    const fullBreakdown = calculateNetTakeHome(row.gross_salary, deductions);
+
+    const nextPayDate = row.status === 'active' ? getNextPayDate(row.pay_schedule, row.pay_day_1, row.pay_day_2, referenceDate, row.payout_date) : '';
+    const nextPayCutoff: DeductionCutoff =
+        row.pay_schedule === 'semi_monthly' && nextPayDate ? getSemiMonthlyCutoffForDate(nextPayDate, row.pay_day_1, row.pay_day_2) : 'both';
+    const paycheckBreakdown =
+        row.pay_schedule === 'semi_monthly' && nextPayCutoff !== 'both'
+            ? calculateNetTakeHome(row.gross_salary, deductions, nextPayCutoff)
+            : fullBreakdown;
+
+    const monthlyGross = normalizeMonthlySalary(row.gross_salary, row.pay_schedule);
+    let monthlyDeductions = 0;
+    if (row.pay_schedule === 'semi_monthly') {
+        for (const d of fullBreakdown.itemized) {
+            const cutoff = d.payCutoff || 'both';
+            monthlyDeductions += cutoff === 'both' ? d.amount * 2 : d.amount;
+        }
+        monthlyDeductions = Math.round(monthlyDeductions * 100) / 100;
+    } else {
+        monthlyDeductions = normalizeMonthlySalary(fullBreakdown.totalDeductions, row.pay_schedule);
+    }
+    const monthlyNet = Math.max(0, Math.round((monthlyGross - monthlyDeductions) * 100) / 100);
+
+    let remainingBalance = 0;
+    let totalPaid = 0;
+    let paymentsCount = 0;
+    let isFullyPaid = false;
+    let nextPayIsRecorded = false;
+    let nextPayRecordedAmount: number | undefined = undefined;
+
+    if (row.pay_schedule === 'one_time' || row.pay_schedule === 'multi_payment') {
+        try {
+            if (typeof db.getFirstAsync === 'function') {
+                const slipStats = await db.getFirstAsync<{ total_gross: number; total_net: number; slip_count: number }>(
+                    `SELECT COALESCE(SUM(gross_amount), 0) as total_gross, COALESCE(SUM(net_amount), 0) as total_net, COUNT(*) as slip_count FROM pay_slips WHERE job_id = ?;`,
+                    [row.id]
+                );
+                totalPaid = slipStats?.total_net || 0;
+                paymentsCount = slipStats?.slip_count || 0;
+                remainingBalance = Math.max(0, Math.round((fullBreakdown.netTakeHome - totalPaid) * 100) / 100);
+                isFullyPaid =
+                    row.pay_schedule === 'multi_payment'
+                        ? paymentsCount > 0 && remainingBalance <= 0.01
+                        : paymentsCount > 0 && (remainingBalance <= 0.01 || (slipStats?.total_gross || 0) >= row.gross_salary - 0.01);
+            }
+        } catch {
+            // Ignore query failure if mock db doesn't define it
+        }
+    } else if (nextPayDate && typeof db.getFirstAsync === 'function') {
+        try {
+            const recordedSlip = await db.getFirstAsync<{ id: string; net_amount: number }>(
+                `SELECT id, net_amount FROM pay_slips WHERE job_id = ? AND pay_date = ? LIMIT 1;`,
+                [row.id, nextPayDate]
+            );
+            if (recordedSlip?.id) {
+                nextPayIsRecorded = true;
+                nextPayRecordedAmount = recordedSlip.net_amount;
+            }
+        } catch {
+            // Ignore query failure in minimalist mocks
+        }
+    }
+
+    return {
+        ...row,
+        deductions_count: paycheckBreakdown.itemized.length,
+        total_deductions: paycheckBreakdown.totalDeductions,
+        net_take_home: paycheckBreakdown.netTakeHome,
+        monthly_gross: monthlyGross,
+        monthly_deductions: monthlyDeductions,
+        monthly_net: monthlyNet,
+        remaining_balance: remainingBalance,
+        total_paid: totalPaid,
+        payments_count: paymentsCount,
+        is_fully_paid: isFullyPaid,
+        next_pay_date: nextPayDate || undefined,
+        next_pay_cutoff: nextPayCutoff,
+        next_pay_is_recorded: nextPayIsRecorded,
+        next_pay_recorded_amount: nextPayRecordedAmount
+    };
+}
+
 /**
  * Retrieves all jobs with joined pocket and institution details.
  */
-export async function getAllJobs(db: SQLiteDatabase, statusFilter?: JobStatus): Promise<JobRecord[]> {
+export async function getAllJobs(db: SQLiteDatabase, statusFilter?: JobStatus, referenceDate: Date = new Date()): Promise<JobRecord[]> {
     await reconcileOneTimeJobs(db).catch(() => 0);
 
     let query = `
@@ -520,58 +625,7 @@ export async function getAllJobs(db: SQLiteDatabase, statusFilter?: JobStatus): 
     const jobs: JobRecord[] = [];
 
     for (const row of rows) {
-        const deductions = await getDeductionsByJobId(db, row.id);
-        const breakdown = calculateNetTakeHome(row.gross_salary, deductions);
-
-        const monthlyGross = normalizeMonthlySalary(row.gross_salary, row.pay_schedule);
-        let monthlyDeductions = 0;
-        if (row.pay_schedule === 'semi_monthly') {
-            for (const d of breakdown.itemized) {
-                const cutoff = d.payCutoff || 'both';
-                monthlyDeductions += cutoff === 'both' ? d.amount * 2 : d.amount;
-            }
-            monthlyDeductions = Math.round(monthlyDeductions * 100) / 100;
-        } else {
-            monthlyDeductions = normalizeMonthlySalary(breakdown.totalDeductions, row.pay_schedule);
-        }
-        const monthlyNet = Math.max(0, Math.round((monthlyGross - monthlyDeductions) * 100) / 100);
-
-        let remainingBalance = 0;
-        let totalPaid = 0;
-        let paymentsCount = 0;
-        let isFullyPaid = false;
-
-        if (row.pay_schedule === 'one_time' || row.pay_schedule === 'multi_payment') {
-            try {
-                const slipStats = await db.getFirstAsync<{ total_gross: number; total_net: number; slip_count: number }>(
-                    `SELECT COALESCE(SUM(gross_amount), 0) as total_gross, COALESCE(SUM(net_amount), 0) as total_net, COUNT(*) as slip_count FROM pay_slips WHERE job_id = ?;`,
-                    [row.id]
-                );
-                totalPaid = slipStats?.total_net || 0;
-                paymentsCount = slipStats?.slip_count || 0;
-                remainingBalance = Math.max(0, Math.round((breakdown.netTakeHome - totalPaid) * 100) / 100);
-                isFullyPaid =
-                    row.pay_schedule === 'multi_payment'
-                        ? paymentsCount > 0 && remainingBalance <= 0.01
-                        : paymentsCount > 0 && (remainingBalance <= 0.01 || (slipStats?.total_gross || 0) >= row.gross_salary - 0.01);
-            } catch {
-                // Ignore query failure if mock db doesn't define it
-            }
-        }
-
-        jobs.push({
-            ...row,
-            deductions_count: deductions.length,
-            total_deductions: breakdown.totalDeductions,
-            net_take_home: breakdown.netTakeHome,
-            monthly_gross: monthlyGross,
-            monthly_deductions: monthlyDeductions,
-            monthly_net: monthlyNet,
-            remaining_balance: remainingBalance,
-            total_paid: totalPaid,
-            payments_count: paymentsCount,
-            is_fully_paid: isFullyPaid
-        });
+        jobs.push(await enrichJobRecord(db, row, referenceDate));
     }
 
     return jobs;
@@ -580,7 +634,7 @@ export async function getAllJobs(db: SQLiteDatabase, statusFilter?: JobStatus): 
 /**
  * Retrieves a single job by ID with joined details.
  */
-export async function getJobById(db: SQLiteDatabase, id: string): Promise<JobRecord | null> {
+export async function getJobById(db: SQLiteDatabase, id: string, referenceDate: Date = new Date()): Promise<JobRecord | null> {
     const query = `
     SELECT 
       j.*,
@@ -598,58 +652,7 @@ export async function getJobById(db: SQLiteDatabase, id: string): Promise<JobRec
     const row = await db.getFirstAsync<any>(query, [id]);
     if (!row) return null;
 
-    const deductions = await getDeductionsByJobId(db, row.id);
-    const breakdown = calculateNetTakeHome(row.gross_salary, deductions);
-
-    const monthlyGross = normalizeMonthlySalary(row.gross_salary, row.pay_schedule);
-    let monthlyDeductions = 0;
-    if (row.pay_schedule === 'semi_monthly') {
-        for (const d of breakdown.itemized) {
-            const cutoff = d.payCutoff || 'both';
-            monthlyDeductions += cutoff === 'both' ? d.amount * 2 : d.amount;
-        }
-        monthlyDeductions = Math.round(monthlyDeductions * 100) / 100;
-    } else {
-        monthlyDeductions = normalizeMonthlySalary(breakdown.totalDeductions, row.pay_schedule);
-    }
-    const monthlyNet = Math.max(0, Math.round((monthlyGross - monthlyDeductions) * 100) / 100);
-
-    let remainingBalance = 0;
-    let totalPaid = 0;
-    let paymentsCount = 0;
-    let isFullyPaid = false;
-
-    if (row.pay_schedule === 'one_time' || row.pay_schedule === 'multi_payment') {
-        try {
-            const slipStats = await db.getFirstAsync<{ total_gross: number; total_net: number; slip_count: number }>(
-                `SELECT COALESCE(SUM(gross_amount), 0) as total_gross, COALESCE(SUM(net_amount), 0) as total_net, COUNT(*) as slip_count FROM pay_slips WHERE job_id = ?;`,
-                [row.id]
-            );
-            totalPaid = slipStats?.total_net || 0;
-            paymentsCount = slipStats?.slip_count || 0;
-            remainingBalance = Math.max(0, Math.round((breakdown.netTakeHome - totalPaid) * 100) / 100);
-            isFullyPaid =
-                row.pay_schedule === 'multi_payment'
-                    ? paymentsCount > 0 && remainingBalance <= 0.01
-                    : paymentsCount > 0 && (remainingBalance <= 0.01 || (slipStats?.total_gross || 0) >= row.gross_salary - 0.01);
-        } catch {
-            // Ignore query failure if mock db doesn't define it
-        }
-    }
-
-    return {
-        ...row,
-        deductions_count: deductions.length,
-        total_deductions: breakdown.totalDeductions,
-        net_take_home: breakdown.netTakeHome,
-        monthly_gross: monthlyGross,
-        monthly_deductions: monthlyDeductions,
-        monthly_net: monthlyNet,
-        remaining_balance: remainingBalance,
-        total_paid: totalPaid,
-        payments_count: paymentsCount,
-        is_fully_paid: isFullyPaid
-    };
+    return await enrichJobRecord(db, row, referenceDate);
 }
 
 /**
@@ -795,9 +798,9 @@ export async function deleteJob(db: SQLiteDatabase, id: string): Promise<void> {
 /**
  * Returns overall monthly income summaries across all active jobs.
  */
-export async function getIncomeSummary(db: SQLiteDatabase): Promise<IncomeSummary> {
-    const activeJobs = await getAllJobs(db, 'active');
-    const archivedJobs = await getAllJobs(db, 'archived');
+export async function getIncomeSummary(db: SQLiteDatabase, referenceDate: Date = new Date()): Promise<IncomeSummary> {
+    const activeJobs = await getAllJobs(db, 'active', referenceDate);
+    const archivedJobs = await getAllJobs(db, 'archived', referenceDate);
 
     let monthlyGross = 0;
     let monthlyDeductions = 0;
@@ -808,7 +811,8 @@ export async function getIncomeSummary(db: SQLiteDatabase): Promise<IncomeSummar
         amount: number;
     }> = [];
 
-    const now = new Date();
+    const now = referenceDate;
+    const todayLocalStr = formatLocalISODate(now);
     const currentYearMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     let nearestPayday: IncomeSummary['nextPayday'] = undefined;
     let minDaysRemaining = Number.MAX_SAFE_INTEGER;
@@ -865,18 +869,11 @@ export async function getIncomeSummary(db: SQLiteDatabase): Promise<IncomeSummar
 
         const nextPayDate = getNextPayDate(job.pay_schedule, job.pay_day_1, job.pay_day_2, now, job.payout_date);
         if (!nextPayDate) continue;
-        const diffTime = new Date(nextPayDate).getTime() - new Date(now.toISOString().split('T')[0]).getTime();
+        const diffTime = new Date(nextPayDate).getTime() - new Date(todayLocalStr).getTime();
         const daysRemaining = Math.max(0, Math.ceil(diffTime / (1000 * 60 * 60 * 24)));
 
-        let targetCutoff: DeductionCutoff = 'both';
-        if (job.pay_schedule === 'semi_monthly') {
-            const nextPayDayNum = parseInt(nextPayDate.split('-')[2], 10);
-            const d1 = Math.min(job.pay_day_1, job.pay_day_2 || 30);
-            const d2 = Math.max(job.pay_day_1, job.pay_day_2 || 30);
-            const diff1 = Math.abs(nextPayDayNum - d1);
-            const diff2 = Math.abs(nextPayDayNum - d2);
-            targetCutoff = diff1 <= diff2 ? 'first_cutoff' : 'second_cutoff';
-        }
+        const targetCutoff: DeductionCutoff =
+            job.pay_schedule === 'semi_monthly' ? getSemiMonthlyCutoffForDate(nextPayDate, job.pay_day_1, job.pay_day_2) : 'both';
         const upcomingBreakdown = calculateNetTakeHome(job.gross_salary, deductions, targetCutoff);
 
         if (daysRemaining < minDaysRemaining) {
@@ -891,7 +888,9 @@ export async function getIncomeSummary(db: SQLiteDatabase): Promise<IncomeSummar
                 pocketName: job.pocket_name || 'Account Pocket',
                 institutionColor: job.institution_color,
                 daysRemaining,
-                isVariableSalary: Boolean(job.is_variable_salary)
+                isVariableSalary: Boolean(job.is_variable_salary),
+                isRecorded: Boolean(job.next_pay_is_recorded),
+                recordedAmount: job.next_pay_recorded_amount
             };
         }
     }
@@ -956,15 +955,8 @@ interface ExecutePaydayOptions {
 async function executePaydayDeposit(db: SQLiteDatabase, job: JobRecord, payDate: string, options?: ExecutePaydayOptions): Promise<PaySlipRecord> {
     const targetPocketId = options?.pocketId || job.target_pocket_id;
 
-    let targetCutoff: DeductionCutoff = 'both';
-    if (job.pay_schedule === 'semi_monthly') {
-        const payDayNum = parseInt(payDate.split('-')[2], 10);
-        const d1 = Math.min(job.pay_day_1, job.pay_day_2 || 30);
-        const d2 = Math.max(job.pay_day_1, job.pay_day_2 || 30);
-        const diff1 = Math.abs(payDayNum - d1);
-        const diff2 = Math.abs(payDayNum - d2);
-        targetCutoff = diff1 <= diff2 ? 'first_cutoff' : 'second_cutoff';
-    }
+    const targetCutoff: DeductionCutoff =
+        job.pay_schedule === 'semi_monthly' ? getSemiMonthlyCutoffForDate(payDate, job.pay_day_1, job.pay_day_2) : 'both';
 
     const isMultiPaymentQuick = job.pay_schedule === 'multi_payment' && options?.grossAmount === undefined && options?.netAmount !== undefined;
 
