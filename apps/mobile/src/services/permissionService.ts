@@ -1,6 +1,12 @@
 import { Platform } from 'react-native';
+import type { SQLiteDatabase } from 'expo-sqlite';
 import * as ImagePicker from 'expo-image-picker';
+import * as IntentLauncher from 'expo-intent-launcher';
+import Constants from 'expo-constants';
 import { requestNotificationPermissions } from './notificationService';
+
+export const BATTERY_OPTIMIZATION_SETTING_KEY = 'battery_optimization_prompted';
+const DEFAULT_ANDROID_PACKAGE = 'com.kenth3great.financetrackermonorepo';
 
 export interface AppPermissionsStatus {
     notifications: boolean;
@@ -10,6 +16,7 @@ export interface AppPermissionsStatus {
 
 let inFlightPermissionRequest: Promise<AppPermissionsStatus> | null = null;
 let hasRequestedThisSession = false;
+let hasPromptedBatteryThisSession = false;
 let cachedPermissionStatus: AppPermissionsStatus = {
     notifications: false,
     mediaLibrary: false,
@@ -19,6 +26,7 @@ let cachedPermissionStatus: AppPermissionsStatus = {
 export function resetPermissionRequestLockForTests(): void {
     inFlightPermissionRequest = null;
     hasRequestedThisSession = false;
+    hasPromptedBatteryThisSession = false;
     cachedPermissionStatus = {
         notifications: false,
         mediaLibrary: false,
@@ -111,6 +119,48 @@ export async function requestFileStoragePermission(): Promise<boolean> {
         return requested.status === 'granted';
     } catch (err) {
         console.warn('File storage permission check failed:', err);
+        return false;
+    }
+}
+
+/**
+ * Prompts the user once per install on Android to allow the app to run unrestricted in the background
+ * (exempt from Doze / Battery Optimization) so scheduled local reminders fire reliably on Android 11+.
+ */
+export async function requestBatteryOptimizationExemption(db?: SQLiteDatabase): Promise<boolean> {
+    if (Platform.OS !== 'android') return false;
+    if (hasPromptedBatteryThisSession) return false;
+
+    try {
+        if (db && typeof db.getFirstAsync === 'function') {
+            const existing = await db.getFirstAsync<{ value: string }>('SELECT value FROM app_settings WHERE key = ? LIMIT 1;', [
+                BATTERY_OPTIMIZATION_SETTING_KEY
+            ]);
+            if (existing?.value === '1') {
+                hasPromptedBatteryThisSession = true;
+                return false;
+            }
+        }
+
+        hasPromptedBatteryThisSession = true;
+
+        if (db && typeof db.runAsync === 'function') {
+            await db.runAsync('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?);', BATTERY_OPTIMIZATION_SETTING_KEY, '1');
+        }
+
+        const packageName = Constants.expoConfig?.android?.package || DEFAULT_ANDROID_PACKAGE;
+
+        try {
+            await IntentLauncher.startActivityAsync('android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS', {
+                data: `package:${packageName}`
+            });
+            return true;
+        } catch {
+            await IntentLauncher.startActivityAsync('android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS');
+            return true;
+        }
+    } catch (err) {
+        console.warn('Could not open Android battery optimization prompt:', err);
         return false;
     }
 }

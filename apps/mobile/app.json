@@ -28,7 +28,8 @@
                 "android.permission.WRITE_EXTERNAL_STORAGE",
                 "android.permission.VIBRATE",
                 "android.permission.RECEIVE_BOOT_COMPLETED",
-                "android.permission.SCHEDULE_EXACT_ALARM"
+                "android.permission.SCHEDULE_EXACT_ALARM",
+                "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
             ],
             "adaptiveIcon": {
                 "backgroundColor": "#18342B",

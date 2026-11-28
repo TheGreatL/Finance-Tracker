@@ -154,3 +154,17 @@ vi.mock('expo-updates', () => ({
     fetchUpdateAsync: vi.fn(async () => ({ isNew: false })),
     reloadAsync: vi.fn(async () => {})
 }));
+
+vi.mock('expo-intent-launcher', () => ({
+    startActivityAsync: vi.fn(async () => ({ resultCode: -1 }))
+}));
+
+vi.mock('expo-constants', () => ({
+    default: {
+        expoConfig: {
+            android: {
+                package: 'com.kenth3great.financetrackermonorepo'
+            }
+        }
+    }
+}));

@@ -1,7 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as Notifications from 'expo-notifications';
 import * as ImagePicker from 'expo-image-picker';
-import { requestInitialAppPermissions, requestFileStoragePermission, resetPermissionRequestLockForTests } from '../src/services/permissionService';
+import * as IntentLauncher from 'expo-intent-launcher';
+import {
+    requestInitialAppPermissions,
+    requestFileStoragePermission,
+    requestBatteryOptimizationExemption,
+    BATTERY_OPTIMIZATION_SETTING_KEY,
+    resetPermissionRequestLockForTests
+} from '../src/services/permissionService';
 
 describe('permissionService', () => {
     beforeEach(() => {
@@ -113,6 +120,60 @@ describe('permissionService', () => {
 
             const granted = await requestFileStoragePermission();
             expect(granted).toBe(false);
+        });
+    });
+
+    describe('requestBatteryOptimizationExemption', () => {
+        it('launches Android REQUEST_IGNORE_BATTERY_OPTIMIZATIONS dialog once on fresh install and persists setting', async () => {
+            const executed: { sql: string; params?: any[] }[] = [];
+            const mockDb: any = {
+                getFirstAsync: vi.fn(async () => null),
+                runAsync: vi.fn(async (sql: string, ...params: any[]) => {
+                    executed.push({ sql, params });
+                    return { changes: 1 };
+                })
+            };
+
+            const prompted = await requestBatteryOptimizationExemption(mockDb);
+
+            expect(prompted).toBe(true);
+            expect(IntentLauncher.startActivityAsync).toHaveBeenCalledWith('android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS', {
+                data: 'package:com.kenth3great.financetrackermonorepo'
+            });
+            expect(
+                executed.some((e) => e.sql.includes('INSERT OR REPLACE INTO app_settings') && e.params?.includes(BATTERY_OPTIMIZATION_SETTING_KEY))
+            ).toBe(true);
+        });
+
+        it('skips prompting if battery optimization exemption was already requested previously', async () => {
+            const mockDb: any = {
+                getFirstAsync: vi.fn(async () => ({ value: '1' })),
+                runAsync: vi.fn(async () => ({ changes: 1 }))
+            };
+
+            const prompted = await requestBatteryOptimizationExemption(mockDb);
+
+            expect(prompted).toBe(false);
+            expect(IntentLauncher.startActivityAsync).not.toHaveBeenCalled();
+        });
+
+        it('falls back to IGNORE_BATTERY_OPTIMIZATION_SETTINGS if direct dialog intent fails', async () => {
+            vi.mocked(IntentLauncher.startActivityAsync)
+                .mockRejectedValueOnce(new Error('ActivityNotFoundException'))
+                .mockResolvedValueOnce({ resultCode: -1 } as any);
+
+            const mockDb: any = {
+                getFirstAsync: vi.fn(async () => null),
+                runAsync: vi.fn(async () => ({ changes: 1 }))
+            };
+
+            const prompted = await requestBatteryOptimizationExemption(mockDb);
+
+            expect(prompted).toBe(true);
+            expect(IntentLauncher.startActivityAsync).toHaveBeenNthCalledWith(1, 'android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS', {
+                data: 'package:com.kenth3great.financetrackermonorepo'
+            });
+            expect(IntentLauncher.startActivityAsync).toHaveBeenNthCalledWith(2, 'android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS');
         });
     });
 });

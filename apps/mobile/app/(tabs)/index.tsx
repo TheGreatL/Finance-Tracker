@@ -58,6 +58,7 @@ import {
     type AppNotificationRecord
 } from '@/src/services/notificationCenterService';
 import { resyncScheduledDeviceNotifications } from '@/src/services/notificationService';
+import { requestInitialAppPermissions, requestBatteryOptimizationExemption } from '@/src/services/permissionService';
 import type {
     Institution,
     AccountPocket,
@@ -216,11 +217,18 @@ export default function DashboardScreen() {
             await syncAppNotificationsFromSchedule(db);
 
             // Re-sync OS scheduled push reminders once per app session (repairs missing IDs after permission grant or backup restore)
+            // and prompt once per fresh install on Android to allow unrestricted background battery execution.
             if (!hasResyncedDeviceNotifsRef.current) {
                 hasResyncedDeviceNotifsRef.current = true;
-                resyncScheduledDeviceNotifications(db).catch((err) => {
-                    console.warn('Could not resync scheduled device notifications:', err);
-                });
+                (async () => {
+                    await requestInitialAppPermissions().catch(() => {});
+                    await resyncScheduledDeviceNotifications(db).catch((err) => {
+                        console.warn('Could not resync scheduled device notifications:', err);
+                    });
+                    await requestBatteryOptimizationExemption(db).catch((err) => {
+                        console.warn('Could not request battery optimization exemption:', err);
+                    });
+                })();
             }
 
             const [insts, pocks, txs, loansSum, subsSum, notifs, unread, incSum] = await Promise.all([
