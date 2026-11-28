@@ -9,17 +9,17 @@ export const Scene7LoansCashback: React.FC = () => {
     return (
         <div style={{ width: '100%', height: '100%', position: 'relative' }}>
             <KineticHeader
-                badge="LOANS & UTANG"
+                badge="AUTO-HEALING LOAN TRACKER"
                 title="Crush Debt & Claim Cashback."
                 accentWord="Claim Cashback."
-                subtitle="Track installments, spot utang & early settlement interest rebates"
+                subtitle="Auto-heals status upon full settlement • Track utang & cashback"
                 delay={0}
             />
 
             <PhoneFrame screenFile="06-obligations-loans.png" activeTab="obligations" zoom={1.0} panY={0} delay={4} />
 
             {/* Loan Card Callout */}
-            <FloatingCalloutCard delay={8} x={80} y={960} width={720} badge="ACTIVE LOAN TRACKER">
+            <FloatingCalloutCard delay={8} x={80} y={960} width={720} badge="AUTO-HEALING DEBT ENGINE">
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -39,7 +39,7 @@ export const Scene7LoansCashback: React.FC = () => {
                                 fontWeight: 700
                             }}
                         >
-                            ON SCHEDULE
+                            ● AUTO-HEALS
                         </span>
                     </div>
 

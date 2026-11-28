@@ -8,10 +8,10 @@ export const Scene5SalaryStreams: React.FC = () => {
     return (
         <div style={{ width: '100%', height: '100%', position: 'relative' }}>
             <KineticHeader
-                badge="SALARY & JOBS"
-                title="Multi-Job Payroll Tracking."
-                accentWord="Payroll Tracking."
-                subtitle="Manage multiple jobs, cutoff dates & automated take-home math"
+                badge="PARTIAL SETTLEMENTS & PAYROLL"
+                title="Partial Payday Settlements."
+                accentWord="Partial Settlements."
+                subtitle="Track cutoffs, partial payouts & automated one-time job settlements"
                 delay={0}
             />
 
@@ -46,8 +46,8 @@ export const Scene5SalaryStreams: React.FC = () => {
                 </div>
             </FloatingCalloutCard>
 
-            {/* Payday Countdown Callout */}
-            <FloatingCalloutCard delay={28} x={100} y={1300} width={680} badge="PAYDAY COUNTDOWN">
+            {/* New Partial Payday Settlement Breakdown Callout */}
+            <FloatingCalloutCard delay={28} x={100} y={1300} width={680} badge="PARTIAL PAYDAY SETTLEMENT">
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
                         <div
@@ -55,31 +55,32 @@ export const Scene5SalaryStreams: React.FC = () => {
                                 width: 44,
                                 height: 44,
                                 borderRadius: 14,
-                                background: 'rgba(255, 255, 255, 0.1)',
+                                background: 'rgba(187, 213, 131, 0.2)',
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
                                 fontSize: 20
                             }}
                         >
-                            📅
+                            💼
                         </div>
                         <div style={{ display: 'flex', flexDirection: 'column' }}>
-                            <span style={{ fontSize: 20, fontWeight: 800, color: '#FFF' }}>15th Mid-Month Cutoff</span>
-                            <span style={{ fontSize: 15, color: 'rgba(255, 255, 255, 0.65)' }}>Direct Auto-Deposit Scheduled</span>
+                            <span style={{ fontSize: 20, fontWeight: 800, color: '#FFF' }}>One-Time Project Settlement</span>
+                            <span style={{ fontSize: 15, color: 'rgba(255, 255, 255, 0.7)' }}>₱15,700 Deposited • ₱15,700 Remaining</span>
                         </div>
                     </div>
                     <span
                         style={{
-                            fontSize: 16,
+                            fontSize: 14,
                             fontWeight: 800,
                             color: COLORS.primary,
                             background: 'rgba(187, 213, 131, 0.15)',
                             padding: '6px 14px',
-                            borderRadius: 12
+                            borderRadius: 12,
+                            letterSpacing: 0.5
                         }}
                     >
-                        PAYDAY TOMORROW
+                        ● SETTLED BADGE
                     </span>
                 </div>
             </FloatingCalloutCard>

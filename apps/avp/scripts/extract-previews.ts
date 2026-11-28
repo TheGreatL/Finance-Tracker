@@ -6,7 +6,9 @@ const outDir = path.resolve('apps/avp/out/previews');
 fs.mkdirSync(outDir, { recursive: true });
 
 const scenes = [
-    { name: 'scene-1-dashboard', t: 1.7 },
+    { name: 'intro-hook-frame0', t: 0.0 },
+    { name: 'scene-1-brand-hook', t: 0.5 },
+    { name: 'scene-1-dashboard', t: 2.0 },
     { name: 'scene-2-sidebar-privacy', t: 5.2 },
     { name: 'scene-3-accounts-grid', t: 8.7 },
     { name: 'scene-4-pockets-yield', t: 12.2 },

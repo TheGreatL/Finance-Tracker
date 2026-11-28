@@ -1,6 +1,6 @@
 import React from 'react';
 import { useCurrentFrame, useVideoConfig } from 'remotion';
-import { KineticHeader } from '../components/KineticHeader';
+import { IntroBrandHook } from '../components/IntroBrandHook';
 import { PhoneFrame } from '../components/PhoneFrame';
 import { FloatingCalloutCard } from '../components/FloatingCalloutCard';
 import { BrandLogo } from '../components/BrandLogos';
@@ -11,26 +11,20 @@ export const Scene1Dashboard: React.FC = () => {
     const frame = useCurrentFrame();
     const { fps } = useVideoConfig();
 
-    // Balance count-up animation over 30 frames starting at frame 8
-    const countProgress = computeSpringProgress(frame, fps, 8, 16, 90);
+    // Balance count-up animation over 24 frames starting as phone card enters (frame 34)
+    const countProgress = computeSpringProgress(frame, fps, 34, 16, 90);
     const heroBalance = formatPesoAnimated(197041, countProgress);
 
     return (
         <div style={{ width: '100%', height: '100%', position: 'relative' }}>
-            {/* Header in TikTok Upper Safe Zone */}
-            <KineticHeader
-                badge="DASHBOARD HERO"
-                title="Track Every Peso. 100% Offline."
-                accentWord="100% Offline."
-                subtitle="Live net worth, dual cashflow tracking & quick ledger logging"
-                delay={0}
-            />
+            {/* Opening Brand Hook: 100% visible from Frame 0 (Logo + Name + Tagline), morphs to top header */}
+            <IntroBrandHook />
 
             {/* Central Phone Frame with Real Emulator Capture */}
-            <PhoneFrame screenFile="01-dashboard.png" activeTab="dashboard" zoom={1.0} panY={0} delay={4} />
+            <PhoneFrame screenFile="01-dashboard.png" activeTab="dashboard" zoom={1.0} panY={0} delay={26} />
 
             {/* Magnified Hero Balance Card Callout */}
-            <FloatingCalloutCard delay={8} x={80} y={980} width={720} badge="REAL-TIME CASHFLOW">
+            <FloatingCalloutCard delay={34} x={80} y={980} width={720} badge="REAL-TIME CASHFLOW">
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <span style={{ fontSize: 20, color: 'rgba(255, 255, 255, 0.7)', fontWeight: 600 }}>Total Net Worth • This Month</span>
@@ -83,7 +77,7 @@ export const Scene1Dashboard: React.FC = () => {
             </FloatingCalloutCard>
 
             {/* Quick Micro Transaction Callout */}
-            <FloatingCalloutCard delay={28} x={120} y={1340} width={640} badge="ATOMIC BALANCE UPDATE">
+            <FloatingCalloutCard delay={56} x={120} y={1340} width={640} badge="ATOMIC BALANCE UPDATE">
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
                         <BrandLogo code="maya" size={48} />
