@@ -11,7 +11,7 @@ export const Scene2SidebarPrivacy: React.FC = () => {
                 badge="SECURE ARCHITECTURE"
                 title="100% On-Device Privacy."
                 accentWord="On-Device Privacy."
-                subtitle="Encrypted local SQLite storage • Zero account linking required"
+                subtitle="Encrypted local SQLite storage • In-app demo seed • Zero cloud leaks"
                 delay={0}
             />
 

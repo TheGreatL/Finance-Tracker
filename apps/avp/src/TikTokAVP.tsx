@@ -1,7 +1,7 @@
 import React from 'react';
 import { Sequence, Audio, staticFile, useCurrentFrame, AbsoluteFill } from 'remotion';
 import { SCENES } from './constants/timeline';
-import { COLORS } from './constants/theme';
+import { COLORS, AVP_CONFIG } from './constants/theme';
 import { Scene1Dashboard } from './scenes/Scene1Dashboard';
 import { Scene2SidebarPrivacy } from './scenes/Scene2SidebarPrivacy';
 import { Scene3AccountsGrid } from './scenes/Scene3AccountsGrid';
@@ -15,7 +15,7 @@ import { Scene10AdvisorOutro } from './scenes/Scene10AdvisorOutro';
 
 export const TikTokAVP: React.FC = () => {
     const frame = useCurrentFrame();
-    const progressPercent = Math.min((frame / 1800) * 100, 100);
+    const progressPercent = Math.min((frame / AVP_CONFIG.durationInFrames) * 100, 100);
 
     return (
         <AbsoluteFill

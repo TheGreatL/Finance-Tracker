@@ -540,4 +540,287 @@ describe('salary payday processing & ledger balance synchronization', () => {
         const archiveCall = executed.find((e) => e.sql.includes('UPDATE jobs SET status = ?') && e.params?.includes('archived'));
         expect(archiveCall).toBeDefined();
     });
+
+    it('recordPaydayManual logs partial multi_payment without closing job and records actual amount in Quick Mode', async () => {
+        const executed: { sql: string; params?: any[] }[] = [];
+        const slips: { pay_date: string; gross_amount: number; net_amount: number }[] = [];
+
+        const mockDb: any = {
+            withTransactionAsync: vi.fn(async (cb: () => Promise<void>) => {
+                await cb();
+            }),
+            runAsync: vi.fn(async (sql: string, params?: any[]) => {
+                executed.push({ sql, params });
+                if (sql.includes('INSERT INTO pay_slips') && params) {
+                    slips.push({ pay_date: params[4], gross_amount: params[5], net_amount: params[7] });
+                }
+                return { changes: 1 };
+            }),
+            getFirstAsync: vi.fn(async (sql: string, params?: any[]) => {
+                if (sql.includes('COALESCE(SUM(gross_amount), 0)')) {
+                    const total_gross = slips.reduce((s, r) => s + r.gross_amount, 0);
+                    const total_net = slips.reduce((s, r) => s + r.net_amount, 0);
+                    return { total_gross, total_net, slip_count: slips.length };
+                }
+                if (sql.includes('FROM jobs')) {
+                    return {
+                        id: 'job_mp_partial',
+                        title: 'E-Commerce Site',
+                        company_name: 'Client Omega',
+                        employment_type: 'freelance',
+                        pay_schedule: 'multi_payment',
+                        pay_day_1: 1,
+                        payout_date: '2026-12-30',
+                        gross_salary: 50000,
+                        salary_period: 'per_paycheck',
+                        target_pocket_id: 'pocket_gcash',
+                        status: 'active',
+                        created_at: '2026-11-01',
+                        updated_at: '2026-11-01'
+                    };
+                }
+                if (sql.includes('FROM account_pockets WHERE id = ?')) {
+                    return { id: 'pocket_gcash', current_balance: 5000, name: 'GCash' };
+                }
+                if (sql.includes('FROM pay_slips WHERE id = ?')) {
+                    const last = slips[slips.length - 1];
+                    return {
+                        id: 'ps_mp_1',
+                        job_id: 'job_mp_partial',
+                        pocket_id: 'pocket_gcash',
+                        pay_date: last.pay_date,
+                        gross_amount: last.gross_amount,
+                        total_deductions: 0,
+                        net_amount: last.net_amount,
+                        deductions_snapshot: '[]',
+                        status: 'paid'
+                    };
+                }
+                return null;
+            }),
+            getAllAsync: vi.fn(async () => [])
+        };
+
+        // 1st partial payment of 20,000 on Nov 28
+        const slip1 = await recordPaydayManual(mockDb, {
+            jobId: 'job_mp_partial',
+            payDate: '2026-11-28',
+            pocketId: 'pocket_gcash',
+            mode: 'quick',
+            netAmount: 20000,
+            notes: '40% Downpayment'
+        });
+
+        expect(slip1.gross_amount).toBe(20000);
+        expect(slip1.net_amount).toBe(20000);
+        expect(executed.some((e) => e.sql.includes('UPDATE jobs SET status ='))).toBe(false);
+
+        // 2nd partial payment on the SAME DATE (Nov 28) for 10,000 -> total 30,000 < 50,000 (still active)
+        const slip2 = await recordPaydayManual(mockDb, {
+            jobId: 'job_mp_partial',
+            payDate: '2026-11-28',
+            pocketId: 'pocket_gcash',
+            mode: 'quick',
+            netAmount: 10000,
+            notes: 'Second transfer same day'
+        });
+
+        expect(slip2.net_amount).toBe(10000);
+        expect(slips.length).toBe(2);
+        expect(executed.some((e) => e.sql.includes('UPDATE jobs SET status ='))).toBe(false);
+
+        // 3rd payment of 25,000 -> total 55,000 >= 50,000 (exceeds total -> closes job!)
+        const slip3 = await recordPaydayManual(mockDb, {
+            jobId: 'job_mp_partial',
+            payDate: '2026-12-05',
+            pocketId: 'pocket_gcash',
+            mode: 'quick',
+            netAmount: 25000,
+            notes: 'Final payment with tip'
+        });
+
+        expect(slip3.net_amount).toBe(25000);
+        const archiveUpdate = executed.find((e) => e.sql.includes('UPDATE jobs SET status =') && e.params?.includes('archived'));
+        expect(archiveUpdate).toBeDefined();
+        expect(archiveUpdate?.params).toContain('job_mp_partial');
+    });
+
+    it('recordPaydayManual still rejects duplicate pay_date for recurring monthly jobs', async () => {
+        const mockDb: any = {
+            getFirstAsync: vi.fn(async (sql: string) => {
+                if (sql.includes('FROM jobs')) {
+                    return {
+                        id: 'job_monthly_dup',
+                        title: 'Engineer',
+                        company_name: 'Corp',
+                        employment_type: 'full_time',
+                        pay_schedule: 'monthly',
+                        pay_day_1: 30,
+                        gross_salary: 60000,
+                        salary_period: 'per_paycheck',
+                        target_pocket_id: 'pocket_1',
+                        status: 'active'
+                    };
+                }
+                if (sql.includes('FROM pay_slips WHERE job_id = ? AND pay_date = ?')) {
+                    return { id: 'existing_slip' };
+                }
+                return null;
+            }),
+            getAllAsync: vi.fn(async () => [])
+        };
+
+        await expect(
+            recordPaydayManual(mockDb, {
+                jobId: 'job_monthly_dup',
+                payDate: '2026-11-30',
+                netAmount: 60000
+            })
+        ).rejects.toThrow('already been recorded');
+    });
+
+    it('processDuePaydays skips multi_payment jobs even when payout_date has passed', async () => {
+        const executed: { sql: string; params?: any[] }[] = [];
+        const mockDb: any = {
+            withTransactionAsync: vi.fn(async (cb: () => Promise<void>) => {
+                await cb();
+            }),
+            runAsync: vi.fn(async (sql: string, params?: any[]) => {
+                executed.push({ sql, params });
+                return { changes: 1 };
+            }),
+            getAllAsync: vi.fn(async (sql: string) => {
+                if (sql.includes('FROM jobs')) {
+                    return [
+                        {
+                            id: 'job_mp_skip',
+                            title: 'Milestone Project',
+                            company_name: 'Studio',
+                            employment_type: 'freelance',
+                            pay_schedule: 'multi_payment',
+                            pay_day_1: 15,
+                            payout_date: '2026-11-15',
+                            gross_salary: 80000,
+                            salary_period: 'per_paycheck',
+                            target_pocket_id: 'pocket_1',
+                            status: 'active',
+                            created_at: '2026-11-01',
+                            updated_at: '2026-11-01'
+                        }
+                    ];
+                }
+                return [];
+            }),
+            getFirstAsync: vi.fn(async () => null)
+        };
+
+        const result = await processDuePaydays(mockDb, new Date(2026, 10, 28));
+        expect(result.processedCount).toBe(0);
+        expect(result.totalCredited).toBe(0);
+        expect(executed.some((e) => e.sql.includes('INSERT INTO transactions'))).toBe(false);
+        expect(executed.some((e) => e.sql.includes('INSERT INTO app_notifications'))).toBe(false);
+    });
+
+    it('recordPaydayManual closes multi_payment job with deductions only when total net paid meets expected net (not prematurely on gross)', async () => {
+        const executed: { sql: string; params?: any[] }[] = [];
+        const slips: { pay_date: string; gross_amount: number; net_amount: number }[] = [];
+
+        const mockDb: any = {
+            withTransactionAsync: vi.fn(async (cb: () => Promise<void>) => {
+                await cb();
+            }),
+            runAsync: vi.fn(async (sql: string, params?: any[]) => {
+                executed.push({ sql, params });
+                if (sql.includes('INSERT INTO pay_slips') && params) {
+                    slips.push({ pay_date: params[4], gross_amount: params[5], net_amount: params[7] });
+                }
+                return { changes: 1 };
+            }),
+            getFirstAsync: vi.fn(async (sql: string) => {
+                if (sql.includes('COALESCE(SUM(gross_amount), 0)')) {
+                    const total_gross = slips.reduce((s, r) => s + r.gross_amount, 0);
+                    const total_net = slips.reduce((s, r) => s + r.net_amount, 0);
+                    return { total_gross, total_net, slip_count: slips.length };
+                }
+                if (sql.includes('FROM jobs')) {
+                    return {
+                        id: 'job_mp_deductions',
+                        title: 'Contract Build',
+                        company_name: 'Client Delta',
+                        employment_type: 'contract',
+                        pay_schedule: 'multi_payment',
+                        pay_day_1: 1,
+                        payout_date: '2026-12-30',
+                        gross_salary: 50000,
+                        salary_period: 'per_paycheck',
+                        target_pocket_id: 'pocket_1',
+                        status: 'active',
+                        created_at: '2026-11-01',
+                        updated_at: '2026-11-01'
+                    };
+                }
+                if (sql.includes('FROM account_pockets WHERE id = ?')) {
+                    return { id: 'pocket_1', current_balance: 1000, name: 'Main' };
+                }
+                if (sql.includes('FROM pay_slips WHERE id = ?')) {
+                    const last = slips[slips.length - 1];
+                    return {
+                        id: `ps_${slips.length}`,
+                        job_id: 'job_mp_deductions',
+                        pocket_id: 'pocket_1',
+                        pay_date: last.pay_date,
+                        gross_amount: last.gross_amount,
+                        total_deductions: last.gross_amount - last.net_amount,
+                        net_amount: last.net_amount,
+                        deductions_snapshot: '[]',
+                        status: 'paid'
+                    };
+                }
+                return null;
+            }),
+            getAllAsync: vi.fn(async (sql: string) => {
+                if (sql.includes('FROM job_deductions')) {
+                    // Expected net = 50000 - 1325 = 48675
+                    return [{ id: 'd1', job_id: 'job_mp_deductions', name: 'Tax', category: 'tax', amount: 1325 }];
+                }
+                return [];
+            })
+        };
+
+        // Two Detailed Mode payments of gross 25,000 each (net 23,675 each) -> totalGross = 50,000, totalNet = 47,350 < 48,675
+        await recordPaydayManual(mockDb, {
+            jobId: 'job_mp_deductions',
+            payDate: '2026-11-28',
+            pocketId: 'pocket_1',
+            mode: 'detailed',
+            grossAmount: 25000,
+            totalDeductions: 1325,
+            netAmount: 23675,
+            deductionsSnapshot: [{ name: 'Tax', category: 'tax', amount: 1325 }]
+        });
+        await recordPaydayManual(mockDb, {
+            jobId: 'job_mp_deductions',
+            payDate: '2026-11-29',
+            pocketId: 'pocket_1',
+            mode: 'detailed',
+            grossAmount: 25000,
+            totalDeductions: 1325,
+            netAmount: 23675,
+            deductionsSnapshot: [{ name: 'Tax', category: 'tax', amount: 1325 }]
+        });
+
+        // Must NOT prematurely archive since totalNet (47,350) < expectedNet (48,675)
+        expect(executed.some((e) => e.sql.includes('UPDATE jobs SET status ='))).toBe(false);
+
+        // Final payment covering the remaining 1,325 net -> totalNet = 48,675 >= 48,675 -> closes!
+        await recordPaydayManual(mockDb, {
+            jobId: 'job_mp_deductions',
+            payDate: '2026-11-30',
+            pocketId: 'pocket_1',
+            mode: 'quick',
+            netAmount: 1325
+        });
+
+        expect(executed.some((e) => e.sql.includes('UPDATE jobs SET status =') && e.params?.includes('archived'))).toBe(true);
+    });
 });

@@ -29,7 +29,7 @@ export const SCENES: ReadonlyArray<SceneSpec> = [
         number: 2,
         title: '100% On-Device Privacy.',
         badge: 'SECURE ARCHITECTURE',
-        subtitle: 'Encrypted local SQLite storage • Zero cloud account linking',
+        subtitle: 'Encrypted local SQLite storage • In-app demo seed • Zero cloud leaks',
         startFrame: 105,
         durationInFrames: 105, // 3.5s (105 - 209)
         screenFile: '02-sidebar.png',
@@ -60,9 +60,9 @@ export const SCENES: ReadonlyArray<SceneSpec> = [
     {
         id: 'scene-5-salary',
         number: 5,
-        title: 'Multi-Job Payroll & Streams.',
-        badge: 'SALARY & JOBS',
-        subtitle: 'Variable paydays, OT tracking & automated cutoff projections',
+        title: 'Partial Payday Settlements.',
+        badge: 'PAYROLL & ONE-TIME JOBS',
+        subtitle: 'Track cutoffs, partial payouts & automated one-time job settlements',
         startFrame: 420,
         durationInFrames: 105, // 3.5s (420 - 524)
         screenFile: '05-obligations-salary.png',
@@ -83,8 +83,8 @@ export const SCENES: ReadonlyArray<SceneSpec> = [
         id: 'scene-7-loans',
         number: 7,
         title: 'Crush Debt & Claim Cashback.',
-        badge: 'LOANS & UTANG',
-        subtitle: 'GLoan, Maya Credit & spot utang with early payoff rebate alerts',
+        badge: 'AUTO-HEALING LOAN TRACKER',
+        subtitle: 'Auto-heals status upon full settlement • Track utang & cashback',
         startFrame: 630,
         durationInFrames: 105, // 3.5s (630 - 734)
         screenFile: '06-obligations-loans.png',

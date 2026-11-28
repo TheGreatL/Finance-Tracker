@@ -13,20 +13,29 @@ interface JobCardProps {
 
 export function JobCard({ job, onPress }: JobCardProps) {
     const isArchived = job.status === 'archived';
-
     const isOneTime = job.pay_schedule === 'one_time';
+    const isMultiPayment = job.pay_schedule === 'multi_payment';
+    const isSettledBadge = isArchived && (isOneTime || isMultiPayment);
+
+    const targetNet = job.net_take_home ?? job.gross_salary;
+    const totalPaid = job.total_paid ?? 0;
+    const remainingBalance = job.remaining_balance ?? Math.max(0, targetNet - totalPaid);
+    const progressPercent = isMultiPayment && targetNet > 0 ? Math.min(100, Math.round((totalPaid / targetNet) * 100)) : 0;
+    const paymentsCount = job.payments_count ?? 0;
 
     const nextPayInfo = useMemo(() => {
         if (isArchived) return null;
+        if (isMultiPayment && !job.payout_date) return null;
         const now = new Date();
         const nextDate = getNextPayDate(job.pay_schedule, job.pay_day_1, job.pay_day_2, now, job.payout_date);
+        if (!nextDate) return null;
         const diffTime = new Date(nextDate).getTime() - new Date(now.toISOString().split('T')[0]).getTime();
         const daysRemaining = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
         return {
             date: nextDate,
             daysRemaining
         };
-    }, [isArchived, job.pay_schedule, job.pay_day_1, job.pay_day_2, job.payout_date]);
+    }, [isArchived, isMultiPayment, job.pay_schedule, job.pay_day_1, job.pay_day_2, job.payout_date]);
 
     const employmentTypeLabel = useMemo(() => {
         switch (job.employment_type) {
@@ -55,6 +64,8 @@ export function JobCard({ job, onPress }: JobCardProps) {
                 return 'Weekly';
             case 'one_time':
                 return 'One-Time';
+            case 'multi_payment':
+                return 'Multi-Payment';
             default:
                 return 'Paycheck';
         }
@@ -89,22 +100,22 @@ export function JobCard({ job, onPress }: JobCardProps) {
                     {isArchived ? (
                         <View
                             className={`flex-row items-center gap-1 rounded-full px-2.5 py-0.5 border ${
-                                isOneTime
+                                isSettledBadge
                                     ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/50'
                                     : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700'
                             }`}
                         >
-                            {isOneTime ? (
+                            {isSettledBadge ? (
                                 <CheckCircle2 size={11} className="text-emerald-600 dark:text-emerald-400" />
                             ) : (
                                 <Archive size={11} className="text-slate-500" />
                             )}
                             <Text
                                 className={`text-[10px] font-bold ${
-                                    isOneTime ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-400'
+                                    isSettledBadge ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-400'
                                 }`}
                             >
-                                {isOneTime ? 'Paid • One-Time' : 'Archived'}
+                                {isMultiPayment ? 'Paid • Multi-Payment' : isOneTime ? 'Paid • One-Time' : 'Archived'}
                             </Text>
                         </View>
                     ) : (
@@ -119,36 +130,72 @@ export function JobCard({ job, onPress }: JobCardProps) {
                 </View>
             </View>
 
-            {/* Financials Row: Net Take-Home vs Deductions */}
+            {/* Financials Row: Net Take-Home vs Deductions (or Multi-Payment Progress) */}
             <View className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3 mb-3 border border-slate-100 dark:border-slate-800">
-                <View className="flex-row justify-between items-end mb-1.5">
-                    <View>
-                        <Text className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-                            {isOneTime ? 'Agreed Net Payout' : 'Net Take-Home Pay'}
-                        </Text>
-                        <Text className="text-lg font-bold text-emerald-600 dark:text-emerald-400">
-                            {formatCurrency(job.net_take_home ?? job.gross_salary)}
-                            <Text className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                                {isOneTime ? ' (One-time)' : ` / ${scheduleLabel.toLowerCase()}`}
+                {isMultiPayment ? (
+                    <>
+                        <View className="flex-row justify-between items-end mb-2">
+                            <View>
+                                <Text className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Paid So Far</Text>
+                                <Text className="text-lg font-bold text-emerald-600 dark:text-emerald-400">
+                                    {formatCurrency(totalPaid)}
+                                    <Text className="text-xs font-medium text-slate-500 dark:text-slate-400"> / {formatCurrency(targetNet)}</Text>
+                                </Text>
+                            </View>
+                            <View className="items-end">
+                                <Text className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Progress</Text>
+                                <Text className="text-xs font-bold text-emerald-700 dark:text-emerald-400">{progressPercent}%</Text>
+                            </View>
+                        </View>
+
+                        {/* Progress Bar */}
+                        <View className="h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden mb-2">
+                            <View className="h-full rounded-full bg-emerald-500" style={{ width: `${progressPercent}%` }} />
+                        </View>
+
+                        <View className="flex-row items-center justify-between pt-1 border-t border-slate-200/60 dark:border-slate-700/60">
+                            <Text className="text-[11px] text-slate-500 dark:text-slate-400">
+                                {paymentsCount === 1 ? '1 payment logged' : `${paymentsCount} payments logged`}
                             </Text>
-                        </Text>
-                    </View>
+                            <Text className="text-[11px] font-bold text-amber-700 dark:text-amber-400">
+                                {remainingBalance > 0 ? `${formatCurrency(remainingBalance)} remaining` : 'Target met'}
+                            </Text>
+                        </View>
+                    </>
+                ) : (
+                    <>
+                        <View className="flex-row justify-between items-end mb-1.5">
+                            <View>
+                                <Text className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
+                                    {isOneTime ? 'Agreed Net Payout' : 'Net Take-Home Pay'}
+                                </Text>
+                                <Text className="text-lg font-bold text-emerald-600 dark:text-emerald-400">
+                                    {formatCurrency(job.net_take_home ?? job.gross_salary)}
+                                    <Text className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                                        {isOneTime ? ' (One-time)' : ` / ${scheduleLabel.toLowerCase()}`}
+                                    </Text>
+                                </Text>
+                            </View>
 
-                    <View className="items-end">
-                        <Text className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-                            {isOneTime ? 'Total Agreed' : 'Gross Pay'}
-                        </Text>
-                        <Text className="text-xs font-bold text-slate-700 dark:text-slate-300">{formatCurrency(job.gross_salary)}</Text>
-                    </View>
-                </View>
+                            <View className="items-end">
+                                <Text className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
+                                    {isOneTime ? 'Total Agreed' : 'Gross Pay'}
+                                </Text>
+                                <Text className="text-xs font-bold text-slate-700 dark:text-slate-300">{formatCurrency(job.gross_salary)}</Text>
+                            </View>
+                        </View>
 
-                {/* Deductions line tag */}
-                <View className="flex-row items-center justify-between pt-1.5 border-t border-slate-200/60 dark:border-slate-700/60">
-                    <Text className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {job.deductions_count ? `${job.deductions_count} Itemized Deductions` : 'No Deductions'}
-                    </Text>
-                    <Text className="text-[11px] font-bold text-rose-600 dark:text-rose-400">- {formatCurrency(job.total_deductions ?? 0)}</Text>
-                </View>
+                        {/* Deductions line tag */}
+                        <View className="flex-row items-center justify-between pt-1.5 border-t border-slate-200/60 dark:border-slate-700/60">
+                            <Text className="text-[11px] text-slate-500 dark:text-slate-400">
+                                {job.deductions_count ? `${job.deductions_count} Itemized Deductions` : 'No Deductions'}
+                            </Text>
+                            <Text className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                                - {formatCurrency(job.total_deductions ?? 0)}
+                            </Text>
+                        </View>
+                    </>
+                )}
             </View>
 
             {/* Footer Info: Next Payday Countdown & Target Pocket */}
@@ -157,26 +204,35 @@ export function JobCard({ job, onPress }: JobCardProps) {
                     <View className="flex-row items-center gap-1.5">
                         <Calendar size={13} className="text-amber-500" />
                         <Text className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                            {isOneTime
+                            {isMultiPayment
                                 ? nextPayInfo.daysRemaining < 0
-                                    ? 'Payout Pending'
+                                    ? 'Target Past Due'
                                     : nextPayInfo.daysRemaining === 0
-                                      ? 'Payout Today'
-                                      : nextPayInfo.daysRemaining === 1
-                                        ? 'Payout Tomorrow'
-                                        : `Payout in ${nextPayInfo.daysRemaining} days`
-                                : nextPayInfo.daysRemaining === 0
-                                  ? 'Payday Today'
-                                  : nextPayInfo.daysRemaining === 1
-                                    ? 'Payday Tomorrow'
-                                    : `Payday in ${nextPayInfo.daysRemaining} days`}
+                                      ? 'Target Today'
+                                      : `Target in ${nextPayInfo.daysRemaining} days`
+                                : isOneTime
+                                  ? nextPayInfo.daysRemaining < 0
+                                      ? 'Payout Pending'
+                                      : nextPayInfo.daysRemaining === 0
+                                        ? 'Payout Today'
+                                        : nextPayInfo.daysRemaining === 1
+                                          ? 'Payout Tomorrow'
+                                          : `Payout in ${nextPayInfo.daysRemaining} days`
+                                  : nextPayInfo.daysRemaining === 0
+                                    ? 'Payday Today'
+                                    : nextPayInfo.daysRemaining === 1
+                                      ? 'Payday Tomorrow'
+                                      : `Payday in ${nextPayInfo.daysRemaining} days`}
                             <Text className="text-[11px] font-normal text-slate-400"> • {formatDisplayDate(nextPayInfo.date)}</Text>
                         </Text>
                     </View>
                 ) : (
                     <View className="flex-row items-center gap-1.5">
                         <PocketBadge institutionCode={job.institution_code} size={14} />
-                        <Text className="text-xs text-slate-500 dark:text-slate-400">{job.pocket_name || 'Account Pocket'}</Text>
+                        <Text className="text-xs text-slate-500 dark:text-slate-400">
+                            {job.pocket_name || 'Account Pocket'}
+                            {isMultiPayment && !isArchived ? ' • Multi-Payment' : ''}
+                        </Text>
                     </View>
                 )}
 

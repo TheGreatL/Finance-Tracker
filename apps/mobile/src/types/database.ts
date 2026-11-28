@@ -195,7 +195,7 @@ export interface UpdateSubscriptionInput {
 // ==========================================
 
 export type EmploymentType = 'full_time' | 'part_time' | 'freelance' | 'contract' | 'other';
-export type PaySchedule = 'monthly' | 'semi_monthly' | 'biweekly' | 'weekly' | 'one_time';
+export type PaySchedule = 'monthly' | 'semi_monthly' | 'biweekly' | 'weekly' | 'one_time' | 'multi_payment';
 export type JobStatus = 'active' | 'archived';
 export type DeductionCategory = 'tax' | 'statutory' | 'workplace' | 'other';
 export type DeductionCutoff = 'both' | 'first_cutoff' | 'second_cutoff';
@@ -232,6 +232,7 @@ export interface JobRecord {
     monthly_deductions?: number;
     remaining_balance?: number;
     total_paid?: number;
+    payments_count?: number;
     is_fully_paid?: boolean;
 }
 
